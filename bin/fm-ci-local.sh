@@ -18,6 +18,14 @@
 # The derived tool image is built (and cached by Docker) on every run, and the
 # container exits with bin/fm-test-run.sh's status.
 #
+# On Apple Silicon, full suites (e.g. --portable) need Rosetta-backed amd64
+# Docker (colima started with --vz-rosetta, or Docker Desktop with Rosetta
+# enabled): plain qemu emulation is unreliable for heavy tests (python3
+# segfaults, bearings-snapshot timeouts), while light focused tests run fine.
+# The tool image uses Ubuntu 24.04's packaged Node (18.x), whereas GitHub's
+# ubuntu-24.04 runner preinstalls a newer Node (20/22), so tasks-axi runs on a
+# different Node major locally.
+#
 # Environment:
 #   FM_CI_LOCAL_DOCKER   docker executable (default: docker)
 set -eu
