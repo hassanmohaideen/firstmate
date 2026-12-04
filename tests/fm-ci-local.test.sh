@@ -2,7 +2,8 @@
 # bin/fm-ci-local.sh: builds the CI-parity tool image from ubuntu:24.04 on
 # linux/amd64, runs bin/fm-test-run.sh inside it with the caller's arguments
 # (defaulting to --portable) as the invoking user with the checkout mounted,
-# propagates the container's exit status, and refuses without Docker.
+# propagates the container's exit status, refuses without Docker, and prints
+# its whole header for --help.
 # A fake docker on FM_CI_LOCAL_DOCKER records each invocation.
 set -u
 
@@ -59,7 +60,17 @@ test_missing_docker_refuses() {
   pass "fm-ci-local: refuses with a clear error when Docker is absent"
 }
 
+test_help_shows_whole_header() {
+  local out
+  out=$(FM_CI_LOCAL_DOCKER="$TMP_ROOT/no-such-docker" "$ROOT/bin/fm-ci-local.sh" --help) ||
+    fail "fm-ci-local: --help must succeed without Docker"
+  case "$out" in *"FM_CI_LOCAL_DOCKER"*) ;; *) fail "fm-ci-local: --help must document FM_CI_LOCAL_DOCKER; got: $out" ;; esac
+  case "$out" in *"set -eu"*) fail "fm-ci-local: --help must stop at the header; got: $out" ;; esac
+  pass "fm-ci-local: --help prints the whole header including the Docker override"
+}
+
 test_default_portable_run_matches_ci_image
+test_help_shows_whole_header
 test_arguments_pass_through
 test_container_status_propagates
 test_missing_docker_refuses

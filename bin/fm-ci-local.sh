@@ -30,7 +30,7 @@ TAG=fm-ci-local:ubuntu-24.04
 
 case "${1:-}" in
   -h|--help)
-    sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,/^set -eu$/{/^#/p;}' "$0" | sed 's/^# \{0,1\}//'
     exit 0
     ;;
 esac
