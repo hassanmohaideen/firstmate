@@ -184,7 +184,7 @@ family_for_basename_into() {
     fm-arm-pretool-check.test.sh|fm-ask-user-authority.test.sh|\
     fm-brief.test.sh|fm-vendor-auth-probe.test.sh|fm-jev.test.sh|\
     fm-calm-pi-extension.test.sh|fm-cd-pretool-check.test.sh|\
-    fm-ci-deadlines.test.sh|fm-classify-decision-key.test.sh|\
+    fm-ci-deadlines.test.sh|fm-ci-local.test.sh|fm-classify-decision-key.test.sh|\
     fm-composer-ghost.test.sh|fm-composer-lib.test.sh|\
     fm-crew-state.test.sh|fm-decision-hold-lifecycle.test.sh|\
     fm-documentation-audiences.test.sh|fm-ensure-agents-md.test.sh|fm-grok-harness.test.sh|\
@@ -471,6 +471,7 @@ tests/fm-busy-adapter-wiring.test.sh 14845
 tests/fm-busy-state.test.sh 1482
 tests/fm-calm-pi-extension.test.sh 166
 tests/fm-ci-deadlines.test.sh 145
+tests/fm-ci-local.test.sh 1400
 tests/fm-classify-decision-key.test.sh 560
 tests/fm-claude-stop-autoarm-live-e2e.test.sh 39
 tests/fm-claude-stop-autoarm.test.sh 60609
@@ -1321,7 +1322,7 @@ families_for_changed_path() {
       # lane's contract coverage re-runs.
       printf '%s\n' real-herdr-gated
       ;;
-    bin/fm-lint.sh|bin/fm-install-shellcheck.sh|\
+    bin/fm-lint.sh|bin/fm-install-shellcheck.sh|bin/fm-ci-local.sh|\
     bin/fm-brief.sh|bin/fm-ensure-agents-md.sh|bin/fm-crew-state.sh|bin/fm-no-mistakes-review.sh|\
     bin/fm-decision-hold.sh|bin/fm-supervision*|bin/fm-transition-lib.sh|\
     bin/fm-tmux-lib.sh|bin/fm-marker-lib.sh|bin/fm-operational-input.sh|bin/fm-tasks-axi-lib.sh|\
