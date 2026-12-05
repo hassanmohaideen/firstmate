@@ -1928,6 +1928,8 @@ test_required_public_runner_leased_uid() {
   # traversable, while its checkout scripts begin runner-readable only and prove
   # the executor's leased-identity read grant. Five attempts under a bounded
   # window also prove the lane reserves launches without double-counting them.
+  # The window is sized for a serial lane, so --jobs 1 keeps it independent of
+  # the runner's automatic concurrency for an explicit script list.
   if [ "$(id -u)" -ne 0 ] && ! sudo -n true >/dev/null 2>&1; then
     printf 'skip: privileged executor unavailable; no required public-runner claim\n'
     return 0
@@ -1988,7 +1990,7 @@ SH
     FM_TEST_TERMINAL_DEADLINE_EPOCH="$((t0 + 100))" \
     FM_TEST_CLEANUP_DEADLINE_EPOCH="$((t0 + 130))" \
     FM_TEST_CEILING_DEADLINE_EPOCH="$((t0 + 160))" \
-    "$fixture_runner" --json "$artifact" \
+    "$fixture_runner" --jobs 1 --json "$artifact" \
     tests/fm-classify-decision-key.test.sh tests/fm-brief.test.sh \
     tests/fm-composer-lib.test.sh tests/fm-supervision-instructions.test.sh \
     tests/fm-transition-lib.test.sh >"$tmp/out" 2>"$tmp/err"
