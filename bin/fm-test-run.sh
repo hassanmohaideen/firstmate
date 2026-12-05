@@ -61,12 +61,23 @@
 #                   "skip: <token>" (e.g. --fail-on-gate-skip 'herdr not found').
 #                   Every required Herdr CI shard uses this so a missing pin cannot
 #                   silently pass as a gate skip.
-#   --jobs N        ask the lane executor to run proven-isolated scripts with
-#                   up to N concurrent credential domains.
-#                   --portable and --all default to 4 and automatically keep
-#                   every other selected script strictly serial. Other modes
-#                   default to 1 and refuse N>1 for mixed/stateful selections.
-#                   Cap is 8.
+#   --jobs N        ask the lane executor to run scripts that are safe to run
+#                   concurrently with up to N concurrent credential domains:
+#                   individually in the proven-isolated set
+#                   (bin/fm-test-isolation-proof.sh --list), or in a family
+#                   carrying a recorded concurrent proof
+#                   (list_concurrent_safe_families below). Overall cap is 8;
+#                   family proofs may impose a lower cap. Individually proven
+#                   scripts share one phase; scripts admitted only by a family
+#                   proof run in a separate phase for each family. Outside the
+#                   curated lanes, concurrent phases run longest-hint-first.
+#                   --portable and --all default to 4 and keep every script
+#                   outside the proven-isolated set strictly serial. Plain
+#                   --changed and a plain list of script paths use the bounded
+#                   automatic scheduler: up to 4 workers (never more than the
+#                   host's CPUs), unproven stateful scripts serial after every
+#                   concurrent phase. Other modes default to 1, and an explicit
+#                   N>1 refuses a selection holding an unproven script.
 #   --enforce-duration-budgets
 #                   fail after functional results are reported when a script
 #                   exceeds or lacks a data-driven baseline budget. The default
@@ -76,10 +87,14 @@
 #                   evaluated after the executor returns and cannot interrupt a
 #                   running script; the executor's deadlines bound each attempt.
 #   --per-script-timeout-secs N
-#                   accepted for interface compatibility with 0 (the default).
-#                   A positive value is refused: per-attempt bounds are owned by
-#                   the credential-domain executor's deadlines
-#                   (bin/fm-ci-deadlines.sh) and --enforce-duration-budgets.
+#                   terminate a script that runs longer than N seconds and
+#                   record it as exit 124 (0 disables, the default). The bound
+#                   is one more credential-domain executor deadline, so the
+#                   executor still terminates and cleans up the attempt; it
+#                   only ever tightens the CI deadline budget, never extends it.
+#                   --changed applies 1500s automatically, above the current
+#                   slowest CI hint with margin; exceeding it becomes a bounded
+#                   failure, not proof of a hang.
 #   --developer-non-enforcing
 #                   run without credential-domain containment for local
 #                   development. This mode is labeled in output and artifacts,
@@ -187,6 +202,14 @@ DURATION_BUDGET_MODE=warn
 EXPLICIT_DURATION_BASELINE_MS=
 MAX_WALL_MS=
 PER_SCRIPT_TIMEOUT_SECS=0
+# Bound applied automatically on the automatic --changed path, derived from
+# measured healthy runtimes with margin rather than picked: the slowest measured
+# script is tests/fm-watch-triage.test.sh at about 900s under CI load (the
+# committed timings file records that loaded figure). 1500s keeps every
+# measured script under the bound with headroom. It is a guard, not a speed
+# control: a HUNG script becomes a bounded failure instead of an unbounded
+# suite, which is the shape that silently outruns a caller's invocation budget.
+CHANGED_DEFAULT_TIMEOUT_SECS=1500
 CONTAINMENT_MODE=${FM_TEST_CONTAINMENT:-developer-non-enforcing}
 
 # How many separate-runner shards the portable serial remainder splits into.
@@ -628,6 +651,31 @@ concurrent_safe_family_jobs_max() {
     secondmate|session-bootstrap|standalone) printf '4\n' ;;
     *) printf '1\n' ;;
   esac
+}
+
+# True when <script> may share a concurrent phase: individually proven
+# isolated, or a repository test whose family carries a recorded concurrent
+# proof. A script outside tests/ that only shares a member's basename is not
+# that member, so it is never admitted.
+script_allows_concurrency() {
+  is_proven_isolated_script "$1" && return 0
+  case "$1" in
+    tests/*/*) return 1 ;;
+    tests/*.test.sh) [ -f "$1" ] || return 1 ;;
+    *) return 1 ;;
+  esac
+  family_for_basename_into "${1##*/}"
+  [ "$(concurrent_safe_family_jobs_max "$FAMILY_FOR_BASENAME")" -gt 1 ]
+}
+
+cpu_count() {
+  local n
+  n=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
+  case "$n" in
+    ''|*[!0-9]*) n=1 ;;
+  esac
+  [ "$n" -ge 1 ] || n=1
+  printf '%s\n' "$n"
 }
 
 is_proven_isolated_script() {
@@ -2322,8 +2370,6 @@ fi
 case "$PER_SCRIPT_TIMEOUT_SECS" in
   ''|*[!0-9]*) die "--per-script-timeout-secs requires a whole number of seconds (0 disables)" ;;
 esac
-[ "$PER_SCRIPT_TIMEOUT_SECS" -eq 0 ] \
-  || die "--per-script-timeout-secs $PER_SCRIPT_TIMEOUT_SECS refused: per-attempt bounds are owned by the credential-domain executor's deadlines (bin/fm-ci-deadlines.sh) and --enforce-duration-budgets"
 
 # Refuse before any suite is selected or run. Every inspection mode except
 # --list/--list-scheduled has already exited above, and those print their
@@ -2378,7 +2424,29 @@ fi
 if [ -n "$FAIL_ON_GATE_SKIP" ]; then
   SELECTION_DESC="${SELECTION_DESC};fail-on-gate-skip=$FAIL_ON_GATE_SKIP"
 fi
-if [ "$JOBS" -gt 1 ]; then
+# Plain --changed and a plain list of script paths both use the bounded
+# automatic scheduler; numeric --jobs retains the strict all-script admission
+# rule below. Naming scripts is how a local verification round asks for exactly
+# those subjects, so it gets bounded concurrency rather than a serial chain of
+# separate runs. The curated selections stay untouched: --lane composes CI
+# shards whose serial lane must stay strictly serial, --family is what the
+# required Herdr lane runs, and --portable/--all keep their own default.
+AUTO_CONCURRENCY=0
+if { [ "$MODE" = changed ] || [ "$MODE" = scripts ]; } && [ "$JOBS_EXPLICIT" -eq 0 ]; then
+  if [ "$MODE" = changed ] && [ "${#SCRIPTS[@]}" -gt 0 ] && [ "$PER_SCRIPT_TIMEOUT_SECS" -eq 0 ]; then
+    PER_SCRIPT_TIMEOUT_SECS=$CHANGED_DEFAULT_TIMEOUT_SECS
+  fi
+  auto_admissible=0
+  for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
+    script_allows_concurrency "$s" && auto_admissible=$((auto_admissible + 1))
+  done
+  if [ "$auto_admissible" -gt 1 ]; then
+    JOBS=$(cpu_count)
+    [ "$JOBS" -le 4 ] || JOBS=4
+    [ "$JOBS" -eq 1 ] || AUTO_CONCURRENCY=1
+  fi
+fi
+if [ "$JOBS" -gt 1 ] || [ "$MODE" = changed ] || [ "$MODE" = scripts ]; then
   SELECTION_DESC="${SELECTION_DESC};jobs=$JOBS"
 fi
 
@@ -2406,10 +2474,25 @@ for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
   [ -f "$s" ] || die "test script not found: $s"
   [ -x "$s" ] || [ -r "$s" ] || die "test script not readable: $s"
 done
-if [ "$JOBS" -gt 1 ] && [ "$MODE" != portable ] && [ "$MODE" != all ]; then
+# An explicit --jobs names a concurrency for exactly the selection given, so an
+# unproven script in it is a refusal rather than something to schedule around.
+if [ "$JOBS" -gt 1 ] && [ "$AUTO_CONCURRENCY" -eq 0 ] && [ "$MODE" != portable ] && [ "$MODE" != all ]; then
+  # A single heavy suite can occupy a whole serial shard. Its family may have
+  # a separate concurrency proof, but that never changes this lane's contract.
+  if [ "$MODE" = lane ]; then
+    case "$LANE" in
+      portable-serial|portable-serial-*) die "--jobs $JOBS refused: portable serial lanes stay serial; use --jobs 1" ;;
+    esac
+  fi
   for s in "${SCRIPTS[@]}"; do
+    if ! script_allows_concurrency "$s"; then
+      die "--jobs $JOBS refused: $s is not in the proven-isolated set (see bin/fm-test-isolation-proof.sh --list) and its family has no recorded concurrent proof. Unproven stateful scripts stay serial."
+    fi
     if ! is_proven_isolated_script "$s"; then
-      die "--jobs $JOBS refused: $s is not in the proven-isolated set (see bin/fm-test-isolation-proof.sh --list). Stateful families stay serial."
+      family_for_basename_into "${s##*/}"
+      family_jobs_max=$(concurrent_safe_family_jobs_max "$FAMILY_FOR_BASENAME")
+      [ "$JOBS" -le "$family_jobs_max" ] \
+        || die "--jobs $JOBS refused: family $FAMILY_FOR_BASENAME is proven only up to $family_jobs_max concurrent workers"
     fi
   done
 fi
@@ -2449,16 +2532,27 @@ for s in "${SCRIPTS[@]+"${SCRIPTS[@]}"}"; do
     baseline=${budget_row%%$'\t'*}
     budget=${budget_row#*$'\t'}
   fi
+  # Individually proven scripts share the `parallel` phase. A script admitted
+  # only by its family's proof gets that family's own phase, because the proof
+  # establishes safety only among members of that family. Everything else is
+  # serial and runs after every concurrent phase, never beside another test.
   phase=serial
   if [ "$JOBS" -gt 1 ]; then
-    if [ "$MODE" = portable ] || [ "$MODE" = all ]; then
-      is_proven_isolated_script "$s" && phase=parallel
-    else
+    if is_proven_isolated_script "$s"; then
       phase=parallel
+    elif [ "$MODE" != portable ] && [ "$MODE" != all ] && script_allows_concurrency "$s"; then
+      phase="parallel:$family"
     fi
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\n' \
-    "$s" "$family" "$expected" "$baseline" "$budget" "$phase" >>"$ROWS"
+  # Outside the curated lanes, whose order the coverage guard's deadline proof
+  # models, workers are handed the longest script first so it is never
+  # stranded at the tail of a concurrent phase.
+  order=0
+  if [ "$phase" != serial ] && [ "$MODE" != lane ] && [ "$MODE" != portable ] && [ "$MODE" != all ]; then
+    order=$(script_weight_for "$s")
+  fi
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
+    "$s" "$family" "$expected" "$baseline" "$budget" "$phase" "$order" >>"$ROWS"
   LOCAL_SCHEDULE_MS=$((LOCAL_SCHEDULE_MS + ${budget:-$((PORTABLE_SERIAL_DEFAULT_WEIGHT_MS * 2 + 10000))} + 8000))
 done
 
@@ -2494,15 +2588,16 @@ TERMINAL_DEADLINE=${FM_TEST_TERMINAL_DEADLINE_EPOCH:-$((T0 + FM_CI_DEADLINE_OFFS
 CLEANUP_DEADLINE=${FM_TEST_CLEANUP_DEADLINE_EPOCH:-$((T0 + FM_CI_DEADLINE_OFFSET_CLEANUP))}
 CEILING_DEADLINE=${FM_TEST_CEILING_DEADLINE_EPOCH:-$((T0 + FM_CI_DEADLINE_OFFSET_CEILING))}
 
-python3 - "$MANIFEST" "$ROWS" "$JSON_PATH" "$ROOT" "$RUN_ID" \
+python3 -B - "$MANIFEST" "$ROWS" "$JSON_PATH" "$ROOT" "$RUN_ID" \
   "$SELECTION_DESC" "$JOBS" "$CONTAINMENT_MODE" "$DURATION_BUDGET_MODE" \
   "$FAIL_ON_GATE_SKIP" "$T0" "$ORDINARY_DEADLINE" "$TERMINAL_DEADLINE" \
-  "$CLEANUP_DEADLINE" "$CEILING_DEADLINE" "$(command -v bash)" "$SUPERVISOR" <<'PY'
+  "$CLEANUP_DEADLINE" "$CEILING_DEADLINE" "$(command -v bash)" "$SUPERVISOR" \
+  "$PER_SCRIPT_TIMEOUT_SECS" "$(list_concurrent_safe_families | paste -sd, -)" <<'PY'
 import importlib.util, json, os, pathlib, sys
 (
     manifest_path, rows_path, artifact, root, run_id, selection, jobs,
     containment, budget_mode, fail_token, t0, ordinary, terminal, cleanup,
-    ceiling, bash_path, supervisor_path,
+    ceiling, bash_path, supervisor_path, per_script_timeout, family_order,
 ) = sys.argv[1:]
 # The executor owns the environment allowlist; import it so the manifest that
 # passes through sudo carries only allowlisted variables and never writes a
@@ -2524,14 +2619,21 @@ scripts = []
 for line in pathlib.Path(rows_path).read_text(encoding="utf-8").splitlines():
     if not line:
         continue
-    path, family, expected, baseline, budget, phase = line.split("\t")
+    path, family, expected, baseline, budget, phase, order = line.split("\t")
     scripts.append({
         "path": path, "family": family, "expected_gate_skip": expected,
         "duration_baseline_ms": int(baseline) if baseline else None,
         "duration_budget_ms": int(budget) if budget else None,
-        "phase": phase,
+        "phase": phase, "_order": int(order),
     })
-scripts.sort(key=lambda row: 0 if row["phase"] == "parallel" else 1)
+# Concurrent phases first: the proven-isolated phase, then one phase per family
+# proof in list_concurrent_safe_families order; the serial remainder last in
+# selection order. The sort is stable, so equal weights keep selection order.
+family_rank = {f"parallel:{name}": rank for rank, name in enumerate(family_order.split(","), 1)}
+phase_rank = lambda row: 0 if row["phase"] == "parallel" else family_rank.get(row["phase"], len(family_rank) + 1)
+scripts.sort(key=lambda row: (phase_rank(row), -row["_order"]))
+for row in scripts:
+    del row["_order"]
 manifest = {
     "manifest_version": 2, "artifact": artifact, "root": root,
     "run_id": run_id, "job_scope": job_scope,
@@ -2547,6 +2649,7 @@ manifest = {
     "containment": containment, "duration_budget_mode": budget_mode,
     "fail_on_gate_skip": fail_token, "environment": environment,
     "bash": bash_path, "scripts": scripts,
+    "per_script_timeout_secs": int(per_script_timeout),
     "deadlines": {
         "t0_epoch": int(t0), "ordinary_epoch": int(ordinary),
         "terminal_epoch": int(terminal), "cleanup_epoch": int(cleanup),
@@ -2594,8 +2697,10 @@ EXECUTOR_PID=
 trap - INT TERM HUP
 
 [ -f "$JSON_PATH" ] || die "executor did not publish the schema-v2 artifact: $JSON_PATH"
-python3 - "$JSON_PATH" "$DURATION_BUDGET_MODE" <<'PY'
+python3 - "$JSON_PATH" "$DURATION_BUDGET_MODE" "$PER_SCRIPT_TIMEOUT_SECS" <<'PY'
 import json, pathlib, sys
+
+per_script_timeout = sys.argv[3]
 
 doc = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 for row in doc.get("scripts", []):
@@ -2613,10 +2718,22 @@ for row in doc.get("scripts", []):
             pass
     terminal = row.get("terminal")
     if terminal:
+        if terminal.get("per_script_timeout"):
+            print(
+                f"not ok - {row['path']} exceeded the per-script bound of "
+                f"{per_script_timeout}s and was terminated"
+            )
         print(
             f"FM_TEST_END {terminal['at']} {row['path']} exit={row.get('exit', 1)} "
             f"duration_ms={row.get('duration_ms', 0)} gate_skip={'true' if row.get('gate_skip') else 'false'}"
         )
+        # A capability skip is the runner's only record of what this host could
+        # not exercise, so name it rather than leaving a silent green.
+        if row.get("gate_skip"):
+            print(
+                f"fm-test-run: gate skip: {row['path']}: {row.get('gate_skip_reason') or '<no reason given>'}",
+                file=sys.stderr,
+            )
 summary = doc.get("summary") or {}
 print(
     f"FM_TEST_SUMMARY total={summary.get('total', 0)} failed={summary.get('failed', 0)} "

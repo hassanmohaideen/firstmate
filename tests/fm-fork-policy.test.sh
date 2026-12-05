@@ -11,6 +11,10 @@ set -u
 AGENTS="$ROOT/AGENTS.md"
 CI="$ROOT/.github/workflows/ci.yml"
 
+# The AGENTS.md and docs/configuration.md sentence checks below are deliberate
+# merge-revert guards, not proof that an agent honours the policy: they fail
+# loudly when an upstream sync silently restores the wording the fork removed.
+
 test_agents_md_keeps_the_hands_off_main_session() {
   assert_grep "The main session does no hands-on work and stays responsive to the captain at all times" "$AGENTS" \
     "AGENTS.md lost the hands-off main-session rule"
@@ -34,13 +38,43 @@ test_agents_md_keeps_independent_address_and_roleplay_axes() {
 }
 
 test_ci_has_no_stock_macos_bash_job() {
-  assert_no_grep "macos-stock-bash" "$CI" "CI reintroduced the stock macOS Bash job"
-  # The credential-domain containment matrix is the one deliberate macOS lane;
-  # every other job runs on the pinned Ubuntu image.
-  if grep -E '^[[:space:]]*runs-on:' "$CI" | grep -v -e 'ubuntu-24.04' -e 'matrix.os' >/dev/null; then
-    fail "CI has a runner other than the pinned ubuntu-24.04"
-  fi
-  pass "CI keeps the stock macOS Bash job removed and every fixed runner pinned to ubuntu-24.04"
+  command -v ruby >/dev/null 2>&1 \
+    || fail "ruby is required to parse .github/workflows/ci.yml as YAML"
+  local report
+  # Resolve every job's runs-on over its matrix. The credential-domain
+  # containment matrix is the one deliberate macOS lane; every other job runs on
+  # the pinned Ubuntu image, and no job is named for or runs stock macOS Bash.
+  report=$(ruby -ryaml -e '
+doc = YAML.load_file(ARGV[0])
+containment = "test-containment-qualification"
+problems = []
+doc.fetch("jobs").each do |id, job|
+  runs_on = job.fetch("runs-on")
+  matrix = job.dig("strategy", "matrix") || {}
+  runners = if runs_on.is_a?(String) && (m = runs_on.match(/\A\$\{\{\s*matrix\.(\w+)\s*\}\}\z/))
+    Array(matrix.fetch(m[1]))
+  else
+    Array(runs_on)
+  end
+  runners = runners.map(&:to_s)
+  label = "#{id} #{job["name"]}"
+  problems << "#{id} is named for stock macOS Bash" if label =~ /macos[-\s_]*stock|stock[-\s_]*macos|macos-stock-bash/i
+  if id == containment
+    problems << "#{id} lost its pinned Ubuntu lane" unless runners.include?("ubuntu-24.04")
+    problems << "#{id} runs on #{runners.inspect}" unless (runners - ["ubuntu-24.04", "macos-latest"]).empty?
+  else
+    problems << "#{id} runs on #{runners.inspect}" unless runners == ["ubuntu-24.04"]
+  end
+  (job["steps"] || []).each do |step|
+    next unless step.is_a?(Hash)
+    problems << "#{id} runs a step under stock macOS Bash" if step["shell"].to_s =~ %r{\A/bin/bash\b}
+  end
+end
+problems << "#{containment} job is missing" unless doc.fetch("jobs").key?(containment)
+puts problems
+' "$CI") || fail "could not parse .github/workflows/ci.yml as YAML"
+  [ -z "$report" ] || fail "CI runner policy violated:"$'\n'"$report"
+  pass "CI keeps the stock macOS Bash job removed and every non-containment job pinned to ubuntu-24.04"
 }
 
 test_agents_md_keeps_the_hands_off_main_session

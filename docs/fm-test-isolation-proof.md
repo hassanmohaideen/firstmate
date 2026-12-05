@@ -124,6 +124,8 @@ The current harness consumes the runner's longest-hint-first schedule and reclai
 Admission is also supported by three independent runs of the production scheduler using `bin/fm-test-run.sh --changed --base HEAD`.
 Plain `--changed` automatically selected bounded concurrency at four workers; each run used longest-first scheduling, selected 19 scripts, completed with 0 failures, and finished in 208s, 216s, and 226s.
 Those runs exercised the production path that the family admission enables.
+That path is unchanged under the credential-domain executor: plain `--changed` still resolves to at most four workers, never more than the host's CPUs, and hands each concurrent phase its longest-hint script first.
+The runner now hands each admitted family to `bin/fm-test-supervisor.py` as its own concurrent phase, and the executor never lets two phases overlap.
 
 These scripts assert how quickly a real watcher reaches its next poll, so they are sensitive to CPU oversubscription rather than to shared state.
 An earlier attempt on the same host measured three failures (`fm-watch-checkpoint`, `fm-watch-recovery-loop`, `fm-watch-arm`) while six unrelated busy processes were running, at roughly ten runnable processes against fourteen cores.
@@ -260,7 +262,8 @@ On the stale package the case fails serially as well as concurrently, so it is a
 
 Each family measured with `bin/fm-test-run.sh --family <name> --jobs <n>` on the same host, back to back, every run reporting 0 failures.
 Together the pairs quantify the effect when a plain `--changed` or script-list selection contains all three families: the automatic scheduler gives each admitted family its own concurrent phase and leaves unproven work in the serial tail.
-Curated `--family`, `--lane`, and `--all` selections remain serial unless the caller explicitly requests an admissible `--jobs` value, as documented by `bin/fm-test-run.sh --help`.
+Curated `--family` and `--lane` selections remain serial unless the caller explicitly requests an admissible `--jobs` value, as documented by `bin/fm-test-run.sh --help`.
+`--portable` and `--all` run only the proven-isolated set concurrently and keep every family-admitted script in their serial remainder.
 
 | family | scripts | `--jobs 1` | `--jobs 4` | speedup | recovered |
 |---|---:|---:|---:|---:|---:|
