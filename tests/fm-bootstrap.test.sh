@@ -1127,6 +1127,14 @@ test_tracked_crew_dispatch_defaults_and_local_precedence() {
     *"contract, or test. -> claude/claude-opus-5-5/low"*"no harder tier above matches. -> claude/claude-opus-5-5/medium"*) : ;;
     *) fail "tracked Playop rules must order the promotion-only tier before the bounded catch-all tier" ;;
   esac
+  assert_contains "$out" "-> claude/claude-sonnet-4-6/medium advisor=claude-opus-5-5" \
+    "tracked easy general tier lost Sonnet 4.6 / medium / Opus 5.5 advisor axes"
+  assert_contains "$out" "BOOTSTRAP_INFO: crew dispatch default: claude/claude-sonnet-4-6/medium advisor=claude-opus-5-5" \
+    "tracked default lost Sonnet 4.6 / medium / Opus 5.5 advisor profile"
+  case "$out" in
+    *"no harder tier above matches. -> claude/claude-opus-5-5/medium"*"claude/claude-sonnet-4-6/medium"*) : ;;
+    *) fail "tracked Playop bounded tier must appear before the general easy tier" ;;
+  esac
 
   printf '%s\n' '{"rules":[{"when":"local override","use":{"harness":"codex","model":"gpt-local","effort":"low"}}]}' \
     > "$case_dir/home/config/crew-dispatch.json"

@@ -382,7 +382,8 @@ Both `use` and the optional top-level `default` accept either one profile object
 The single-object form stays fully backward-compatible, and every profile needs `harness`.
 Profile `model`, `effort`, and `advisor` fields and rule `why` are optional.
 An omitted model uses the selected harness's default model; an omitted effort uses the generic effort fallback owned by `harness-adapters`.
-The tracked defaults route Claude work to Opus 5.5 (`claude-opus-5-5`), which needs Claude Code 2.1.280 or newer.
+The tracked Playop tiers and hard-design tier use Opus 5.5 (`claude-opus-5-5`), which needs Claude Code 2.1.280 or newer.
+The tracked easy tier and `default` use Sonnet 4.6 (`claude-sonnet-4-6`) with an Opus 5.5 advisor; `--advisor` requires Claude Code >= ~2.1.255, and Opus 5.5 (used by that advisor) requires Claude Code 2.1.280.
 Every profile array is an implicit quota-aware choice resolved through `quota-array-dispatch`.
 
 The optional `advisor` field attaches Claude Code's advisor tool to a `claude` spawn, pairing the profile's main model with a stronger advisor model that Claude consults at decision points before committing to an approach, on recurring errors, and before declaring work done.
