@@ -247,6 +247,7 @@ family_for_basename_into() {
     fm-backend-herdr.test.sh|fm-backend-tmux-smoke.test.sh|fm-backend.test.sh|\
     fm-tmux-agent-liveness.test.sh|\
     fm-control.test.sh|fm-control-relaunch.test.sh|\
+    fm-crew-dispatch-defaults.test.sh|\
     fm-herdr-session-cleanup.test.sh|fm-send-resolve-key.test.sh|fm-send-strict.test.sh|fm-spawn-batch.test.sh|\
     fm-spawn-dispatch-profile.test.sh|\
     fm-trace-context-spawn.test.sh|fm-spawn-worktree-settle.test.sh|\
@@ -466,6 +467,7 @@ tests/fm-backend.test.sh 17423
 tests/fm-backlog-handoff.test.sh 3272
 tests/fm-bearings-snapshot.test.sh 57310
 tests/fm-bootstrap.test.sh 120000
+tests/fm-crew-dispatch-defaults.test.sh 5000
 tests/fm-background-wait-live-e2e.test.sh 40
 tests/fm-busy-adapter-wiring.test.sh 14845
 tests/fm-busy-state.test.sh 1482
