@@ -2819,53 +2819,52 @@ PY
 }
 
 test_windows_posix_mode_emulation_does_not_fail_parallel_runs() {
-  local tmp repo fakebin real_stat out rc uname_value script
+  local tmp repo fakebin real_stat out rc script
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-windows-modes.XXXXXX")
   repo="$tmp/repo"
   fakebin="$tmp/fakebin"
   real_stat=$(command -v stat)
   init_changed_fixture_repo "$repo"
   mkdir -p "$fakebin"
-  cat >"$fakebin/uname" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "${FAKE_UNAME:-MINGW64_NT-10.0}"
-SH
+  # A native-Windows Bash layer reports synthetic POSIX modes through stat.
+  # Upstream's shell runner exempted that host from its worker-root mode check;
+  # the credential-domain executor has no such check to exempt, because it
+  # creates each private root itself. A run under that emulation must still
+  # pass, and each child must still get its own kernel-0700 TMPDIR.
   cat >"$fakebin/stat" <<'SH'
 #!/usr/bin/env bash
 if [ "${1:-}" = -c ] && [ "${2:-}" = %a ]; then
   printf '%s\n' 755
   exit 0
 fi
-exec "$REAL_STAT" "$@"
+exec "$FM_TEST_ENV_REAL_STAT" "$@"
 SH
-  chmod +x "$fakebin/uname" "$fakebin/stat"
-  # Each child proves its own private TMPDIR is 0700 from the kernel, not from
-  # the emulated stat a native-Windows Bash layer would report.
+  chmod +x "$fakebin/stat"
   for script in fm-cd-pretool-check.test.sh fm-pr-merge.test.sh; do
     cat >"$repo/tests/$script" <<'SH'
 #!/usr/bin/env bash
+emulated=$(stat -c %a "$TMPDIR")
+[ "$emulated" = 755 ] || { echo "not ok - the emulated stat did not reach the child: $emulated"; exit 1; }
 mode=$(python3 -c 'import os, stat; print(oct(stat.S_IMODE(os.stat(os.environ["TMPDIR"]).st_mode)))')
 [ "$mode" = 0o700 ] || { echo "not ok - private TMPDIR mode is $mode"; exit 1; }
+printf '%s\n' "$TMPDIR" >>"$FM_TEST_ENV_TMPDIR_LOG"
 echo "ok - private TMPDIR is 0700"
 SH
     chmod +x "$repo/tests/$script"
   done
-  # The credential-domain executor creates and checks private roots itself, so
-  # a host whose shell layer emulates POSIX modes cannot fail a parallel run,
-  # whichever Windows layer reports it.
-  for uname_value in MINGW64_NT-10.0 MSYS_NT-10.0 CYGWIN_NT-10.0; do
-    set +e
-    out=$(cd "$repo" && PATH="$fakebin:$PATH" REAL_STAT="$real_stat" FAKE_UNAME="$uname_value" \
-      bin/fm-test-run.sh --jobs 2 \
-        tests/fm-cd-pretool-check.test.sh tests/fm-pr-merge.test.sh 2>&1)
-    rc=$?
-    set -e
-    expect_code 0 "$rc" "$uname_value POSIX-mode emulation"
-    assert_contains "$out" "FM_TEST_SUMMARY total=2 failed=0" \
-      "$uname_value mode emulation did not complete both parallel scripts"
-  done
+  set +e
+  out=$(cd "$repo" && PATH="$fakebin:$PATH" FM_TEST_ENV_REAL_STAT="$real_stat" \
+    FM_TEST_ENV_TMPDIR_LOG="$tmp/tmpdirs" \
+    bin/fm-test-run.sh --jobs 2 tests/fm-cd-pretool-check.test.sh tests/fm-pr-merge.test.sh 2>&1)
+  rc=$?
+  set -e
+  expect_code 0 "$rc" "POSIX-mode emulation"
+  assert_contains "$out" "FM_TEST_SUMMARY total=2 failed=0" \
+    "mode emulation did not complete both parallel scripts"
+  [ "$(LC_ALL=C sort -u "$tmp/tmpdirs" | wc -l | tr -d ' ')" = 2 ] \
+    || fail "parallel children did not get distinct private TMPDIRs: $(cat "$tmp/tmpdirs")"
   rm -rf "$tmp"
-  pass "Windows POSIX-mode emulation never fails a parallel run, and private roots stay 0700"
+  pass "emulated POSIX modes never fail a parallel run, and each private root stays 0700"
 }
 
 test_per_script_timeout_bounds_a_hang() {
