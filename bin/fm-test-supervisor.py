@@ -1251,7 +1251,13 @@ class LaneExecutor:
         # prefer it for scratch. Point it at the leased-owned private tmp so that
         # scratch lands where the child can write.
         env["RUNNER_TEMP"] = str(private / "t")
+        # Fixture Git isolation (tests/git-config-helpers.sh owns the contract):
+        # the global layer is the child's own private file and the system layer
+        # is off, so host signing, hooks, or URL rewrites never reach a test.
+        # Repository-location variables (GIT_DIR, GIT_WORK_TREE, ...) are never
+        # forwarded because the allowlist above does not name them.
         env["GIT_CONFIG_GLOBAL"] = str(private / "h" / ".gitconfig")
+        env["GIT_CONFIG_NOSYSTEM"] = "1"
         env["FM_TEST_CONTAINMENT_MODE"] = "required" if self.required else "developer-non-enforcing"
         return env
 

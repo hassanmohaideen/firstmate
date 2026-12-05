@@ -2,23 +2,21 @@
 # Shared "supervision missing" predicate.
 # Usage: . bin/fm-supervision-lib.sh
 #
-# Reports whether a firstmate home needs supervision because it has in-flight
-# work (a state/<id>.meta exists), a Relay poll (state/x-watch.check.sh), an
-# active self-hosted Discord service or pending Discord inbox, or a registered
-# process-event source, and whether its watcher has a fresh liveness beacon
-# (state/.last-watcher-beat, touched every poll cycle, within the grace window).
+# Reports whether a firstmate home needs supervision (fm_supervision_status
+# below is the single owner of that condition set, including the self-hosted
+# Discord service and its pending inbox), and whether its watcher has a fresh
+# liveness beacon (state/.last-watcher-beat, touched every poll cycle and at
+# step boundaries within it, within the grace window).
 # bin/fm-turnend-guard.sh uses the PID-strict fm_watcher_healthy from
 # bin/fm-wake-lib.sh for its block decision. bin/fm-guard.sh uses the model-aware
-# fm_watcher_supervision_verdict (also in bin/fm-wake-lib.sh): under the Claude
-# Stop auto-arm model, where the watcher only runs between turns, a fresh beacon
-# with no live watcher is healthy; under persistent-watcher harnesses a live
-# identity-matched watcher is still required. The status fields here retain the
-# beacon-age details used in their messages.
+# fm_watcher_supervision_verdict (also in bin/fm-wake-lib.sh), which owns what a
+# live watcher process means per supervision model. The status fields here retain
+# the beacon-age details used in their messages.
 
 # Portable mtime; Linux stat lacks -f, macOS stat lacks -c.
 fm_sup_stat_mtime() {
   if [ "$(uname)" = Darwin ]; then
-    stat -f %m "$1" 2>/dev/null
+    /usr/bin/stat -f %m "$1" 2>/dev/null
   else
     stat -c %Y "$1" 2>/dev/null
   fi
@@ -32,16 +30,28 @@ fm_sup_stat_mtime() {
 #   FM_SUP_DISCORD        true/false - the direct Discord service is active or
 #                         its private inbox still has an unanswered message
 #   FM_SUP_EXTERNAL_DESC  display label for the active external-message paths
-#   FM_SUP_NEEDED         true/false - in-flight work, external messaging, or a
+#   FM_SUP_CHECKS         count of registered custom checks: a state/<id>.check.sh
+#                         with the state/<id>.check-trust binding that
+#                         bin/fm-check-register.sh writes. Task PR polls carry no
+#                         such binding and are torn down with their task, and the
+#                         relay shim keeps its own trust path, so neither counts
+#                         here. Presence of the binding is the whole test: whether
+#                         those bytes are still the registered ones is the check
+#                         sweep's call at execution time, and a home whose check
+#                         no longer validates needs the watcher precisely so the
+#                         sweep can report the rejection instead of going quiet.
+#   FM_SUP_NEEDED         true/false - in-flight work, external messaging (an
+#                         X-mode relay poll or self-hosted Discord), a
 #                         registered event source (a source is a wait on an
-#                         external process, not a task, so it has no metadata)
+#                         external process, not a task, so it has no metadata),
+#                         or a registered custom check
 #   FM_SUP_WATCHER_FRESH  true/false - a watcher beacon within the grace window
 #   FM_SUP_BEACON_DESC    human-readable beacon age, for banners ("never" if absent)
 #   FM_SUP_QUEUE_PENDING  true/false - state/.wake-queue has unread records
 # grace-seconds defaults to $FM_GUARD_GRACE, then 300, matching fm-guard.sh.
 # Always returns 0; callers read the vars, or use fm_supervision_unhealthy below.
 fm_supervision_status() {
-  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} meta source inbox beat m age
+  local state=$1 grace=${2:-${FM_GUARD_GRACE:-300}} meta source inbox check id beat m age
   FM_SUP_IN_FLIGHT=0
   FM_SUP_NEEDED=false
   FM_SUP_RELAY=false
@@ -78,10 +88,22 @@ fm_supervision_status() {
   elif [ "$FM_SUP_DISCORD" = true ]; then
     FM_SUP_EXTERNAL_DESC='self-hosted Discord messaging'
   fi
+  FM_SUP_CHECKS=0
+  for check in "$state"/*.check.sh; do
+    [ -e "$check" ] || continue
+    id=${check##*/}
+    id=${id%.check.sh}
+    if [ "$id" = x-watch ]; then
+      continue
+    fi
+    [ -e "$state/$id.check-trust" ] || continue
+    FM_SUP_CHECKS=$((FM_SUP_CHECKS + 1))
+  done
   if [ "$FM_SUP_IN_FLIGHT" -gt 0 ] \
     || [ "$FM_SUP_RELAY" = true ] \
     || [ "$FM_SUP_DISCORD" = true ] \
-    || [ "$FM_SUP_SOURCES" -gt 0 ]; then
+    || [ "$FM_SUP_SOURCES" -gt 0 ] \
+    || [ "$FM_SUP_CHECKS" -gt 0 ]; then
     FM_SUP_NEEDED=true
   fi
 
