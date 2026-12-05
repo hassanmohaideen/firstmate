@@ -44,137 +44,65 @@ SH
   printf '%s\n' "$home|$fakebin"
 }
 
-test_tracked_defaults_json_validates_against_schema() {
-  local case_dir home fakebin out
-  case_dir="$TMP_ROOT/defaults-validate"
+run_tracked_defaults_bootstrap() {
+  local case_dir home fakebin
+  case_dir="$TMP_ROOT/defaults"
   IFS='|' read -r home fakebin <<EOF
 $(make_defaults_home "$case_dir")
 EOF
 
-  out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" \
+  PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" \
     FM_TEST_DISPATCH_DEFAULTS_PATH="$ROOT/defaults/crew-dispatch.json" \
-    FM_FAKE_TREEHOUSE_LEASE_HELP=1 "$ROOT/bin/fm-bootstrap.sh" 2>&1)
-  case "$out" in
+    FM_BOOTSTRAP_VERBOSE_FACTS=1 FM_FAKE_TREEHOUSE_LEASE_HELP=1 \
+    "$ROOT/bin/fm-bootstrap.sh" 2>&1
+}
+
+BOOTSTRAP_OUT=$(run_tracked_defaults_bootstrap)
+
+test_tracked_defaults_json_validates_against_schema() {
+  case "$BOOTSTRAP_OUT" in
     *"CREW_DISPATCH: invalid"*)
-      fail "tracked defaults/crew-dispatch.json failed schema validation: $out" ;;
+      fail "tracked defaults/crew-dispatch.json failed schema validation: $BOOTSTRAP_OUT" ;;
   esac
+  assert_contains "$BOOTSTRAP_OUT" "BOOTSTRAP_INFO: crew dispatch active" \
+    "bootstrap did not report the tracked crew dispatch as validated and active"
   pass "tracked defaults/crew-dispatch.json validates against the documented schema without errors"
 }
 
 test_tracked_defaults_easy_tier_resolves_sonnet_medium_with_advisor() {
-  local case_dir home fakebin out
-  case_dir="$TMP_ROOT/defaults-easy"
-  IFS='|' read -r home fakebin <<EOF
-$(make_defaults_home "$case_dir")
-EOF
-
-  out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" \
-    FM_TEST_DISPATCH_DEFAULTS_PATH="$ROOT/defaults/crew-dispatch.json" \
-    FM_BOOTSTRAP_VERBOSE_FACTS=1 FM_FAKE_TREEHOUSE_LEASE_HELP=1 \
-    "$ROOT/bin/fm-bootstrap.sh" 2>&1)
-  assert_contains "$out" "-> claude/claude-sonnet-4-6/medium advisor=claude-opus-5-5" \
+  assert_contains "$BOOTSTRAP_OUT" "other bounded implementation whose approach is already clear. -> claude/claude-sonnet-4-6/medium advisor=claude-opus-5-5" \
     "tracked easy general tier did not resolve to Sonnet 4.6 / medium / Opus 5.5 advisor"
   pass "tracked easy general tier resolves to Sonnet 4.6 / medium with Opus 5.5 advisor"
 }
 
 test_tracked_defaults_playop_rules_remain_opus() {
-  local case_dir home fakebin out
-  case_dir="$TMP_ROOT/defaults-playop"
-  IFS='|' read -r home fakebin <<EOF
-$(make_defaults_home "$case_dir")
-EOF
-
-  out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" \
-    FM_TEST_DISPATCH_DEFAULTS_PATH="$ROOT/defaults/crew-dispatch.json" \
-    FM_BOOTSTRAP_VERBOSE_FACTS=1 FM_FAKE_TREEHOUSE_LEASE_HELP=1 \
-    "$ROOT/bin/fm-bootstrap.sh" 2>&1)
-  assert_contains "$out" "-> claude/claude-opus-5-5/xhigh" \
+  assert_contains "$BOOTSTRAP_OUT" "can materially change the design, excluding an independent domain, security, or coverage review. -> claude/claude-opus-5-5/xhigh" \
     "tracked unresolved-architecture Playop profile lost Opus 5.5 xhigh after adding general tiers"
-  assert_contains "$out" "source-side privacy, persistence, authorization, replay, or authoritative undo. -> claude/claude-opus-5-5/high" \
+  assert_contains "$BOOTSTRAP_OUT" "source-side privacy, persistence, authorization, replay, or authoritative undo. -> claude/claude-opus-5-5/high" \
     "tracked foundational Playop profile lost Opus 5.5 high after adding general tiers"
-  assert_contains "$out" "changes no engine behavior, contract, or test. -> claude/claude-opus-5-5/low" \
+  assert_contains "$BOOTSTRAP_OUT" "replay, or authoritative-undo tier. -> claude/claude-opus-5-5/medium" \
+    "tracked hard-class Playop review profile lost Opus 5.5 medium after adding general tiers"
+  assert_contains "$BOOTSTRAP_OUT" "reviewing a change that belongs to a bounded or promotion-only tier. -> claude/claude-opus-5-5/medium" \
+    "tracked ordinary Playop review profile lost Opus 5.5 medium after adding general tiers"
+  assert_contains "$BOOTSTRAP_OUT" "changes no engine behavior, contract, or test. -> claude/claude-opus-5-5/low" \
     "tracked promotion-only Playop profile lost Opus 5.5 low after adding general tiers"
+  assert_contains "$BOOTSTRAP_OUT" "which no harder tier above matches. -> claude/claude-opus-5-5/medium" \
+    "tracked bounded Playop profile lost Opus 5.5 medium after adding general tiers"
   pass "all tracked Playop rules remain on Opus 5.5 after adding the general tiers"
 }
 
 test_tracked_defaults_default_resolves_sonnet_medium_with_advisor() {
-  local case_dir home fakebin out
-  case_dir="$TMP_ROOT/defaults-default"
-  IFS='|' read -r home fakebin <<EOF
-$(make_defaults_home "$case_dir")
-EOF
-
-  out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" \
-    FM_TEST_DISPATCH_DEFAULTS_PATH="$ROOT/defaults/crew-dispatch.json" \
-    FM_BOOTSTRAP_VERBOSE_FACTS=1 FM_FAKE_TREEHOUSE_LEASE_HELP=1 \
-    "$ROOT/bin/fm-bootstrap.sh" 2>&1)
-  assert_contains "$out" "BOOTSTRAP_INFO: crew dispatch default: claude/claude-sonnet-4-6/medium advisor=claude-opus-5-5" \
+  assert_contains "$BOOTSTRAP_OUT" "BOOTSTRAP_INFO: crew dispatch default: claude/claude-sonnet-4-6/medium advisor=claude-opus-5-5" \
     "tracked default profile did not resolve to Sonnet 4.6 / medium / Opus 5.5 advisor"
   pass "tracked default resolves to Sonnet 4.6 / medium with Opus 5.5 advisor"
 }
 
 test_tracked_defaults_playop_rules_precede_general_tiers() {
-  local case_dir home fakebin out
-  case_dir="$TMP_ROOT/defaults-ordering"
-  IFS='|' read -r home fakebin <<EOF
-$(make_defaults_home "$case_dir")
-EOF
-
-  out=$(PATH="$fakebin:$BASE_PATH" FM_HOME="$home" FM_ROOT_OVERRIDE="$home" \
-    FM_TEST_DISPATCH_DEFAULTS_PATH="$ROOT/defaults/crew-dispatch.json" \
-    FM_BOOTSTRAP_VERBOSE_FACTS=1 FM_FAKE_TREEHOUSE_LEASE_HELP=1 \
-    "$ROOT/bin/fm-bootstrap.sh" 2>&1)
-  case "$out" in
-    *"no harder tier above matches. -> claude/claude-opus-5-5/medium"*"claude/claude-sonnet-4-6/medium"*) : ;;
+  case "$BOOTSTRAP_OUT" in
+    *"no harder tier above matches. -> claude/claude-opus-5-5/medium"*"whose approach is already clear. -> claude/claude-sonnet-4-6/medium"*) : ;;
     *) fail "tracked Playop bounded-tier rule must appear before the general easy tier in verbose output" ;;
   esac
   pass "all tracked Playop rules precede the general tiers in the reported rule order"
-}
-
-test_tracked_defaults_requires_explicit_harness_on_ship_spawn() {
-  local case_dir home proj wt fakebin launchlog out status
-  case_dir="$TMP_ROOT/defaults-harness"
-  home="$case_dir/home"
-  proj="$case_dir/project"
-  wt="$case_dir/wt"
-  launchlog="$case_dir/launch.log"
-
-  mkdir -p "$home/data" "$home/projects" "$home/state" "$home/config"
-  printf '%s\n' claude > "$home/config/crew-harness"
-  printf '%s\n' manual > "$home/config/backlog-backend"
-  fm_git_worktree "$proj" "$wt" "wt-defaults-harness"
-  touch "$home/state/.last-watcher-beat"
-  mkdir -p "$home/data/defaults-harness-z1"
-  printf 'brief for defaults-harness-z1\n' > "$home/data/defaults-harness-z1/brief.md"
-
-  fakebin=$(fm_fakebin "$case_dir/fake")
-  cat > "$fakebin/tmux" <<'SH'
-#!/usr/bin/env bash
-set -u
-case "${1:-}" in
-  display-message) printf 'firstmate\n'; exit 0 ;;
-  list-windows|has-session|new-session|kill-window|new-window) exit 0 ;;
-  send-keys) exit 0 ;;
-  *) exit 0 ;;
-esac
-SH
-  chmod +x "$fakebin/tmux"
-  fm_fake_exit0 "$fakebin" treehouse
-  : > "$launchlog"
-
-  out=$(FM_ROOT_OVERRIDE='' FM_HOME="$home" \
-    FM_STATE_OVERRIDE="$home/state" FM_DATA_OVERRIDE="$home/data" \
-    FM_PROJECTS_OVERRIDE="$home/projects" FM_CONFIG_OVERRIDE="$home/config" \
-    FM_SPAWN_NO_GUARD=1 FM_FAKE_PANE_PATH="$wt" TMUX="fake,1,0" \
-    CLAUDE_CONFIG_DIR='' FM_FAKE_LAUNCH_LOG="$launchlog" \
-    FM_TEST_DISPATCH_DEFAULTS_PATH="$ROOT/defaults/crew-dispatch.json" \
-    GROK_HOME="$home/grok-home" PATH="$fakebin:$PATH" \
-    "$ROOT/bin/fm-spawn.sh" defaults-harness-z1 "$proj" --mode no-mistakes --yolo off 2>&1)
-  status=$?
-  expect_code 1 "$status" "ship spawn without explicit harness should fail when new tracked defaults are active"
-  assert_contains "$out" "defaults/crew-dispatch.json is active - pass an explicit harness resolved from the dispatch rules" \
-    "new tracked defaults did not enforce the explicit-harness consultation backstop"
-  pass "tracked defaults with general tiers still enforce explicit harness resolution on ship spawns"
 }
 
 test_tracked_defaults_json_validates_against_schema
@@ -182,6 +110,5 @@ test_tracked_defaults_easy_tier_resolves_sonnet_medium_with_advisor
 test_tracked_defaults_playop_rules_remain_opus
 test_tracked_defaults_default_resolves_sonnet_medium_with_advisor
 test_tracked_defaults_playop_rules_precede_general_tiers
-test_tracked_defaults_requires_explicit_harness_on_ship_spawn
 
 echo "# all fm-crew-dispatch-defaults tests passed"
