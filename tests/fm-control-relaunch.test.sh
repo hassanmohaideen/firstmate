@@ -2537,6 +2537,9 @@ test_nonlocal_promotion_refuses_an_unresolvable_recorded_worktree() {
     echo "worktree=$dir/missing-worktree"
     echo "harness=claude"
   } > "$dir/home/state/$id.meta"
+  # Upstream promotion validates the brief's task sections before the gate.
+  mkdir -p "$dir/home/data/$id"
+  printf '# Task\n## Captain'\''s intent\nFix it.\n\n## Firstmate spec\nShip the fix.\n' > "$dir/home/data/$id/brief.md"
   before=$(cksum < "$dir/home/state/$id.meta")
 
   out=$(env PATH="$dir/fakebin:$PATH" FM_HOME="$dir/home" FM_FAKE_DIR="$dir/fake" FM_SPAWN_NO_GUARD=1 \
@@ -2761,7 +2764,7 @@ test_a_changed_github_destination_blocks_every_relaunch_without_erasing() {
   assert_contains "$out" 'waiting' "the first relaunch must report it is waiting on verification"
   [ "$(meta_field "$dir" "$id" gh_selected_host)" = github.old.example ] \
     || fail "the first relaunch must NOT erase the recorded GitHub selection"
-  ! grep -q 'encode launch-brief' "$dir/fake/literal" || fail "the first relaunch must not start the agent"
+  ! grep -q -e 'encode launch-brief' -e 'Firstmate operational input waiting: read' "$dir/fake/literal" || fail "the first relaunch must not start the agent"
   [ ! -e "$gh_log" ] || fail "a changed host must never be probed"
 
   # relaunch #2: STILL blocks - the erase-then-bypass class cannot recur
@@ -2771,7 +2774,7 @@ test_a_changed_github_destination_blocks_every_relaunch_without_erasing() {
   assert_contains "$out" 'waiting' "the second relaunch must still report waiting on verification"
   [ "$(meta_field "$dir" "$id" gh_selected_host)" = github.old.example ] \
     || fail "the recorded selection must survive repeated relaunches"
-  ! grep -q 'encode launch-brief' "$dir/fake/literal" || fail "the second relaunch must not start the agent"
+  ! grep -q -e 'encode launch-brief' -e 'Firstmate operational input waiting: read' "$dir/fake/literal" || fail "the second relaunch must not start the agent"
   [ ! -e "$gh_log" ] || fail "the second relaunch must never probe the changed host either"
   pass "a changed GitHub destination blocks every relaunch and never erases the selection or bypasses"
 }
@@ -2793,7 +2796,7 @@ test_a_context_with_a_dropped_classification_marker_blocks_relaunch() {
   [ "$rc" -ne 0 ] || fail "a recorded context missing only gh_gated must not launch"
   assert_contains "$out" 'GH_AUTH_INDETERMINATE' "a dropped classification marker must report an indeterminate gate"
   assert_contains "$out" 'worker launch is waiting' "a dropped classification marker must leave launch waiting"
-  ! grep -q 'encode launch-brief' "$dir/fake/literal" || fail "a dropped classification marker must not start the agent"
+  ! grep -q -e 'encode launch-brief' -e 'Firstmate operational input waiting: read' "$dir/fake/literal" || fail "a dropped classification marker must not start the agent"
   [ ! -e "$dir/fake/gh.log" ] || fail "a dropped classification marker must block before probing"
   after=$(cksum < "$dir/home/state/$id.meta")
   [ "$after" = "$before" ] || fail "a dropped classification marker refusal must not mutate metadata"
@@ -2818,7 +2821,7 @@ test_a_fully_erased_gated_context_blocks_relaunch_without_mutation() {
   [ "$rc" -ne 0 ] || fail "a gated record whose selection was fully erased must not launch"
   assert_contains "$out" 'GH_AUTH_INDETERMINATE' "an erased gated context must report an indeterminate gate"
   assert_contains "$out" 'worker launch is waiting' "an erased gated context must leave launch waiting"
-  ! grep -q 'encode launch-brief' "$dir/fake/literal" || fail "an erased gated context must not start the agent"
+  ! grep -q -e 'encode launch-brief' -e 'Firstmate operational input waiting: read' "$dir/fake/literal" || fail "an erased gated context must not start the agent"
   [ ! -e "$dir/fake/gh.log" ] || fail "an erased gated context must block before probing"
   after=$(cksum < "$dir/home/state/$id.meta")
   [ "$after" = "$before" ] || fail "an erased gated-context refusal must not mutate metadata"
@@ -2880,7 +2883,7 @@ test_a_scout_with_a_dropped_authentication_requirement_stays_gated() {
   [ "$rc" -ne 0 ] || fail "a scout with dropped gh_auth_required must remain blocked"
   assert_contains "$out" 'GH_AUTH_INDETERMINATE' "a dropped scout scope field must be indeterminate"
   assert_contains "$out" 'worker launch is waiting' "a dropped scout scope field must leave launch waiting"
-  ! grep -q 'encode launch-brief' "$dir/fake/literal" || fail "a dropped scout scope field must not launch"
+  ! grep -q -e 'encode launch-brief' -e 'Firstmate operational input waiting: read' "$dir/fake/literal" || fail "a dropped scout scope field must not launch"
   after=$(cksum < "$dir/home/state/$id.meta")
   [ "$after" = "$before" ] || fail "a dropped scout scope refusal must not mutate metadata"
   pass "a dropped scout authentication requirement cannot bypass the recorded gate"
@@ -2914,7 +2917,7 @@ test_a_gated_relaunch_refuses_corrupted_scope_identity() {
     [ "$rc" -ne 0 ] || fail "a gated record with corrupted $field identity must not launch"
     assert_contains "$out" 'GH_AUTH_INDETERMINATE' "a corrupted gated $field must be indeterminate"
     assert_contains "$out" 'worker launch is waiting' "a corrupted gated $field must leave launch waiting"
-    ! grep -q 'encode launch-brief' "$dir/fake/literal" || fail "a corrupted gated $field must not launch"
+    ! grep -q -e 'encode launch-brief' -e 'Firstmate operational input waiting: read' "$dir/fake/literal" || fail "a corrupted gated $field must not launch"
     [ ! -e "$dir/fake/gh.log" ] || fail "a corrupted gated $field must block before probing"
     after=$(cksum < "$dir/home/state/$id.meta")
     [ "$after" = "$before" ] || fail "a corrupted gated $field refusal must not mutate metadata"
@@ -2936,7 +2939,7 @@ test_a_relaunch_gates_the_execution_worktree_destination() {
   out=$(run_spawn "$dir" "$id" --relaunch); rc=$?
   [ "$rc" -ne 0 ] || fail "a relaunch with a divergent worktree destination must block"
   assert_contains "$out" 'worker launch is waiting' "a divergent worktree destination must leave launch waiting"
-  ! grep -q 'encode launch-brief' "$dir/fake/literal" || fail "a divergent worktree destination must not launch"
+  ! grep -q -e 'encode launch-brief' -e 'Firstmate operational input waiting: read' "$dir/fake/literal" || fail "a divergent worktree destination must not launch"
   [ ! -e "$dir/fake/gh.log" ] || fail "a divergent worktree destination must block before probing"
   pass "a relaunch gates the execution worktree rather than the primary checkout"
 }
@@ -2953,7 +2956,7 @@ test_a_nonlocal_ship_without_an_origin_blocks_while_a_local_origin_launches_unga
   [ "$rc" -ne 0 ] || fail "a non-local ship with no origin must not launch"
   assert_contains "$out" 'GH_AUTH_INDETERMINATE: the selected project has no configured destination' "a missing origin must be auth-context indeterminate"
   assert_contains "$out" 'worker launch is waiting' "a missing origin must leave launch waiting"
-  ! grep -q 'encode launch-brief' "$dir/fake/literal" || fail "a ship with no origin must not start the agent"
+  ! grep -q -e 'encode launch-brief' -e 'Firstmate operational input waiting: read' "$dir/fake/literal" || fail "a ship with no origin must not start the agent"
 
   local_origin="$dir/local-origin.git"
   git init -q --bare "$local_origin"
@@ -2961,7 +2964,7 @@ test_a_nonlocal_ship_without_an_origin_blocks_while_a_local_origin_launches_unga
   : > "$dir/fake/literal"; printf zsh > "$dir/fake/command"
   out=$(run_spawn "$dir" "$id" --relaunch); rc=$?
   [ "$rc" -eq 0 ] || fail "a ship with a local origin must launch ungated (rc $rc: $out)"
-  grep -q 'encode launch-brief' "$dir/fake/literal" || fail "a ship with a local origin must start the agent"
+  grep -q -e 'encode launch-brief' -e 'Firstmate operational input waiting: read' "$dir/fake/literal" || fail "a ship with a local origin must start the agent"
   [ "$(meta_field "$dir" "$id" gh_gated)" = 0 ] || fail "a local origin launch must persist its ungated classification"
   pass "a missing origin blocks while a local origin launches ungated"
 }
@@ -2973,7 +2976,7 @@ test_a_github_com_authentication_scout_without_a_host_assertion_reaches_the_gate
   fm_git_init_commit "$dir/proj"
   git -C "$dir/proj" remote add origin https://github.com/owner/repo.git
   mkdir -p "$dir/home/data/$id"
-  printf '# Scout brief\n\nInspect the repository.\n' > "$dir/home/data/$id/brief.md"
+  printf '# Task\n## Captain'\''s intent\nInspect the repository.\n\n## Firstmate spec\nReport what you find.\n' > "$dir/home/data/$id/brief.md"
   : > "$dir/fake/windows"
   make_permissive_gh "$dir"
 
@@ -2998,7 +3001,7 @@ test_an_unchanged_github_destination_reverifies_and_launches() {
   out=$(run_spawn "$dir" "$id" --relaunch); rc=$?
   [ "$rc" -eq 0 ] || fail "an unchanged destination with good access must launch (got rc $rc: $out)"
   [ -e "$dir/fake/gh.log" ] || fail "a missing verified record must re-probe before launching"
-  grep -q 'encode launch-brief' "$dir/fake/literal" || fail "the verified relaunch must start the agent"
+  grep -q -e 'encode launch-brief' -e 'Firstmate operational input waiting: read' "$dir/fake/literal" || fail "the verified relaunch must start the agent"
   [ "$(meta_field "$dir" "$id" gh_verified_dest)" = 'github|github.old.example|repository|owner/repo|push' ] \
     || fail "a successful verification must persist the verified destination tuple"
   pass "an unchanged GitHub destination re-probes, verifies, launches, and records the verified tuple"

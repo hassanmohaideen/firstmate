@@ -23,6 +23,12 @@ PROMOTE="$ROOT/bin/fm-promote.sh"
 PROJECT_MODE="$ROOT/bin/fm-project-mode.sh"
 MERGE_LOCAL="$ROOT/bin/fm-merge-local.sh"
 TMP_ROOT=$(fm_test_tmproot fm-task-delivery)
+# Scout fixtures promote to publishing modes, which the fork's GitHub launch
+# gate (bin/fm-github-context-lib.sh) verifies through the recorded worktree. A
+# real worktree whose origin is not GitHub keeps that gate out of scope here.
+GATE_WT="$TMP_ROOT/gate-wt"
+git init -q "$GATE_WT"
+git -C "$GATE_WT" remote add origin https://gitlab.example/owner/repo.git
 
 # A home with one registered project, one project directory, and a fake tmux that
 # refuses, so a spawn that clears the delivery checks still creates nothing.
@@ -293,11 +299,15 @@ test_promote_names_origin_for_a_publishing_mode_in_an_opted_in_home() {
         IFS='|' read -r home proj fakebin <<EOF
 $rec
 EOF
+        git -C "$proj" remote remove origin 2>/dev/null || true
         [ "$remote" = none ] || git -C "$proj" remote add origin "file://$TMP_ROOT/promote-base-$flag-$remote-$mode/origin.git"
         id="promote-base-$flag-$remote-${mode%%-*}-c1"
         [ "$flag" = off ] || : > "$home/config/spawn-base-primary-checkout"
         write_brief "$home" "$id"
-        printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\nproject=%s\n' "$id" "$proj" > "$home/state/$id.meta"
+        # A resolvable non-GitHub worktree keeps the promotion's GitHub launch
+        # gate out of scope; the project's own origin shape is under test.
+        [ -d "$home/wt/.git" ] || { git init -q "$home/wt"; git -C "$home/wt" remote add origin https://gitlab.example/owner/repo.git; }
+        printf 'window=fm-%s\nkind=scout\nworktree=%s\nproject=%s\n' "$id" "$home/wt" "$proj" > "$home/state/$id.meta"
 
         out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode "$mode" --yolo off 2>&1)
         status=$?
@@ -319,7 +329,9 @@ EOF
   mkdir -p "$home/state" "$home/config"
   : > "$home/config/spawn-base-primary-checkout"
   write_brief "$home" "$id"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\nbase_branch=feature/hub\n' "$id" > "$home/state/$id.meta"
+  git init -q "$home/wt"
+  git -C "$home/wt" remote add origin https://gitlab.example/owner/repo.git
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\nbase_branch=feature/hub\n' "$id" "$home/wt" > "$home/state/$id.meta"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode direct-PR --yolo off 2>&1)
   status=$?
   expect_code 0 "$status" "a named-base promotion in an opted-in home should succeed"$'\n'"$out"
@@ -337,7 +349,7 @@ test_promote_refuses_a_symlinked_task_record() {
   meta="$home/state/promote-sym.meta"
   target="$TMP_ROOT/promote-symlink/foreign-task-record"
   original="$TMP_ROOT/promote-symlink/foreign-task-record.expected"
-  printf '%s\n' 'window=fm-promote-sym' 'kind=scout' 'worktree=/tmp/wt' > "$target"
+  printf '%s\n' 'window=fm-promote-sym' 'kind=scout' "worktree=$GATE_WT" > "$target"
   cp "$target" "$original"
   ln -s "$target" "$meta"
 
@@ -377,7 +389,7 @@ STUB
   for mode in no-mistakes direct-PR local-only; do
     id="promote-dod-$(printf '%s' "$mode" | tr '[:upper:]' '[:lower:]')"
     meta="$home/state/$id.meta"
-    printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
+    printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$id" "$GATE_WT" > "$meta"
     FM_HOME="$home" "$BRIEF" "$id" fixture-project --scout >/dev/null 2>&1 \
       || fail "$mode: scout brief generation should succeed"
     fill_brief_subsections "$home/data/$id/brief.md" \
@@ -472,7 +484,7 @@ test_promotion_persists_the_selected_ship_branch() {
   id=promote-branch-e1
   meta="$home/state/$id.meta"
   mkdir -p "$home/state"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$id" "$GATE_WT" > "$meta"
   FM_HOME="$home" "$BRIEF" "$id" fixture-project --scout >/dev/null 2>&1 \
     || fail "branch-prefix promotion scout brief should scaffold"
   fill_brief_subsections "$home/data/$id/brief.md" \
@@ -502,7 +514,7 @@ test_promotion_branch_command_is_shell_safe() {
   prefix="\$(touch\${IFS}$marker)/"
   meta="$home/state/$id.meta"
   mkdir -p "$home/state"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$id" "$GATE_WT" > "$meta"
   FM_HOME="$home" "$BRIEF" "$id" fixture-project --scout >/dev/null 2>&1 \
     || fail "shell-safe promotion scout brief should scaffold"
   fill_brief_subsections "$home/data/$id/brief.md" \
@@ -765,7 +777,7 @@ STUB
 
   id="pr-manual-p1"
   meta="$home/state/$id.meta"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\nproject=%s\n' "$id" "$home/projects/proj" > "$meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\nproject=%s\n' "$id" "$GATE_WT" "$home/projects/proj" > "$meta"
   FM_HOME="$home" "$BRIEF" "$id" proj --scout >/dev/null 2>&1 \
     || fail "scout brief generation should succeed"
   fill_brief_subsections "$home/data/$id/brief.md" "Fix what the investigation found." "Carry over only the fix."
@@ -796,7 +808,7 @@ STUB
   printf '%s\n' '- proj [no-mistakes-prod-only pr=manual] - fixture (added 2026-01-01)' > "$home/data/projects.md"
   id="pr-manual-p2"
   meta="$home/state/$id.meta"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\nproject=%s\n' "$id" "$home/projects/proj" > "$meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\nproject=%s\n' "$id" "$GATE_WT" "$home/projects/proj" > "$meta"
   FM_HOME="$home" "$BRIEF" "$id" proj --scout >/dev/null 2>&1 \
     || fail "scout brief generation should succeed"
   fill_brief_subsections "$home/data/$id/brief.md" "Fix it." "Carry over only the fix."
@@ -1016,7 +1028,7 @@ EOF
   id=promote-unfilled-e1
   meta="$home/state/$id.meta"
   mkdir -p "$home/state"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$id" "$GATE_WT" > "$meta"
   FM_HOME="$home" "$BRIEF" "$id" proj --scout >/dev/null 2>&1 \
     || fail "unfilled promote scout brief should scaffold"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode direct-PR --yolo on 2>&1)
@@ -1030,7 +1042,7 @@ EOF
 
   id=promote-missing-brief
   meta="$home/state/$id.meta"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$id" "$GATE_WT" > "$meta"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode direct-PR --yolo off 2>&1)
   status=$?
   [ "$status" -ne 0 ] || fail "promotion without a scout brief should exit non-zero"
@@ -1042,7 +1054,7 @@ EOF
 
   id=promote-unmarked-legacy
   meta="$home/state/$id.meta"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$id" "$GATE_WT" > "$meta"
   mkdir -p "$home/data/$id"
   cat > "$home/data/$id/brief.md" <<'EOF'
 # Task
@@ -1066,7 +1078,7 @@ EOF
 
   id=promote-filled-e2
   meta="$home/state/$id.meta"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$id" "$GATE_WT" > "$meta"
   FM_HOME="$home" "$BRIEF" "$id" proj --scout >/dev/null 2>&1 \
     || fail "filled promote scout brief should scaffold"
   fill_brief_subsections "$home/data/$id/brief.md" \
@@ -1091,7 +1103,7 @@ EOF
 
   id=promote-nested-spec
   meta="$home/state/$id.meta"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$id" "$GATE_WT" > "$meta"
   mkdir -p "$home/data/$id"
   cat > "$home/data/$id/brief.md" <<'EOF'
 # Task
@@ -1130,7 +1142,7 @@ EOF
 
   id=promote-legacy-e3
   meta="$home/state/$id.meta"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$id" "$GATE_WT" > "$meta"
   mkdir -p "$home/data/$id"
   cat > "$home/data/$id/brief.md" <<'EOF'
 You are a crewmate.
@@ -1219,7 +1231,7 @@ EOF
   done
 
   id='intent-addressed-promote'
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\n' "$id" > "$home/state/$id.meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\n' "$id" "$GATE_WT" > "$home/state/$id.meta"
   write_brief "$home" "$id"
   printf '# Task\n## Captain'"'"'s intent\nCaptain: investigate the refusal.\n\n## Firstmate spec\nReproduce it first.\n' > "$home/data/$id/brief.md"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" "$id" --mode no-mistakes --yolo off 2>&1)
@@ -1464,7 +1476,7 @@ EOF
   assert_absent "$home/state/forge-yolo-s1.meta" "the refused spawn still recorded a task"
 
   meta="$home/state/forge-yolo-p1.meta"
-  printf 'window=fm-forge-yolo-p1\nkind=scout\nworktree=/tmp/wt\nproject=%s\n' "$proj" > "$meta"
+  printf 'window=fm-forge-yolo-p1\nkind=scout\nworktree=%s\nproject=%s\n' "$GATE_WT" "$proj" > "$meta"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" forge-yolo-p1 --mode no-mistakes --yolo on 2>&1)
   status=$?
   [ "$status" -ne 0 ] || fail "a promotion with --yolo on was accepted for the gerrit-forge project"
@@ -1483,7 +1495,7 @@ test_forge_external_refuses_promotion() {
 $rec
 EOF
   meta="$home/state/forge-ext-p1.meta"
-  printf 'window=fm-forge-ext-p1\nkind=scout\nworktree=/tmp/wt\nproject=%s\n' "$proj" > "$meta"
+  printf 'window=fm-forge-ext-p1\nkind=scout\nworktree=%s\nproject=%s\n' "$GATE_WT" "$proj" > "$meta"
   out=$(FM_HOME="$home" FM_STATE_OVERRIDE="$home/state" "$PROMOTE" forge-ext-p1 --mode direct-PR --yolo off 2>&1)
   status=$?
   [ "$status" -ne 0 ] || fail "a promotion onto a forge=external project was accepted"
@@ -1785,7 +1797,7 @@ STUB
 
   id="forge-promote-g1"
   meta="$home/state/$id.meta"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\nproject=%s\n' "$id" "$home/projects/proj" > "$meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\nproject=%s\n' "$id" "$GATE_WT" "$home/projects/proj" > "$meta"
   FM_HOME="$home" "$BRIEF" "$id" proj --scout >/dev/null 2>&1 \
     || fail "scout brief generation should succeed"
   fill_brief_subsections "$home/data/$id/brief.md" \
@@ -1856,7 +1868,7 @@ STUB
   chmod +x "$sendroot/bin/fm-send.sh"
   id="forge-forgejo-p1"
   meta="$home/state/$id.meta"
-  printf 'window=fm-%s\nkind=scout\nworktree=/tmp/wt\nproject=%s\n' "$id" "$proj" > "$meta"
+  printf 'window=fm-%s\nkind=scout\nworktree=%s\nproject=%s\n' "$id" "$GATE_WT" "$proj" > "$meta"
   FM_HOME="$home" "$BRIEF" "$id" proj --scout >/dev/null 2>&1 \
     || fail "scout brief generation should succeed"
   fill_brief_subsections "$home/data/$id/brief.md" "Fix what the investigation found." "Carry over only the fix."
