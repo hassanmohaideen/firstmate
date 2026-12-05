@@ -1960,7 +1960,11 @@ test_required_public_runner_leased_uid() {
   ln -s "$tmp/runner-secret" "$tmp/repo/external-secret"
   fixture_runner="$tmp/repo/bin/fm-test-run.sh"
   mkdir -p "$tmp/repo/tests"
+  # The required executor sizes its window from measured baselines in the
+  # runner's committed timings table, so the fixture root owns its own table.
+  : >"$tmp/repo/tests/fm-test-ci-timings.tsv"
   for name in fm-classify-decision-key fm-brief fm-composer-lib fm-supervision-instructions fm-transition-lib; do
+    printf 'tests/%s.test.sh\t1000\n' "$name" >>"$tmp/repo/tests/fm-test-ci-timings.tsv"
     cat >"$tmp/repo/tests/$name.test.sh" <<'SH'
 #!/usr/bin/env bash
 . "$PWD/support.sh"
