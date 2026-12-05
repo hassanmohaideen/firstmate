@@ -1,0 +1,107 @@
+=== fm-fork-policy
+ok - AGENTS.md keeps the hands-off main session and never re-permits direct edits
+ok - AGENTS.md keeps the independent address and roleplay axes
+ok - CI keeps the stock macOS Bash job removed and every non-containment job pinned to ubuntu-24.04
+# all fm-fork-policy tests passed
+exit=0
+=== fm-ci-local
+ok - fm-ci-local: default run builds from ubuntu:24.04 amd64 and runs --portable as the caller
+ok - fm-ci-local: --help prints the whole header including the Docker override
+ok - fm-ci-local: explicit fm-test-run.sh arguments pass through unchanged
+ok - fm-ci-local: the container's test status is the script's exit status
+ok - fm-ci-local: refuses with a clear error when Docker is absent
+exit=0
+=== fm-spawn-dispatch-profile
+ok - allowlist=enabled preserves the operational floor and filters only when opted in
+ok - allowlist=empty preserves the operational floor and filters only when opted in
+ok - invalid allowlist names refuse before launch or task publication
+ok - inaccessible config with present allowlist refuses before launch or task publication
+ok - inaccessible config with absent allowlist refuses before launch or task publication
+ok - inaccessible ancestor with present allowlist refuses before launch or task publication
+ok - inaccessible ancestor with absent allowlist refuses before launch or task publication
+ok - secondmate launch inherits the allowlist for subsequent worker launches
+ok - local inheritance preserves the allowlist on source errors and mirrors proven absence
+ok - remote inheritance preserves the allowlist on source errors and mirrors proven absence
+ok - Codex absent, bypass, and restricted modes preserve flags for ships, scouts, and secondmates
+ok - invalid Codex permission files refuse spawns and relaunches before mutation
+ok - Codex restricted mode leaves other harness launch flags unchanged
+WORKER-RAN
+not ok - launch dropped the inherited credential-helper entries in /bin/sh
+exit=0
+=== fm-crew-dispatch-defaults
+ok - tracked defaults/crew-dispatch.json validates against the documented schema without errors
+ok - tracked easy general tier resolves to Sonnet 4.6 / medium with Opus 5.5 advisor
+ok - all tracked Playop rules remain on Opus 5.5 after adding the general tiers
+ok - tracked default resolves to Sonnet 4.6 / medium with Opus 5.5 advisor
+ok - all tracked Playop rules precede the general tiers in the reported rule order
+# all fm-crew-dispatch-defaults tests passed
+exit=0
+=== fm-dispatch-resolve
+ok - Pi native adapters bind to codex-home with existing fallbacks and schema 5 compatibility
+ok - schema 6: each candidate binds to its account row; schema 5 is unchanged
+ok - quota evidence comes from one quota-axi --json read, and its failure is an error outcome
+ok - API, transport, and response failures are error outcomes with exit 0
+ok - configuration errors exit 2 before any network call
+ok - shared-quota opt-out: no quota snapshot, deterministic declared-order pick, opt-out stated on every candidate
+ok - shared-quota bypasses an unmet rule-level floor: the rule's own profile wins with no quota call
+ok - shared-quota bypasses an unmet profile-level floor: the first declared profile wins with no quota call
+ok - shared-quota keeps preferred_provider narrowing: the preferred family wins in declared order with no quota call
+ok - shared_quota false keeps the unchanged quota-ranked behavior
+ok - a defaults-only home resolves the easy tier to Sonnet 4.6 medium with the Opus 5.5 advisor
+ok - a defaults-only home resolves the tracked default profile
+ok - a Playop task still resolves from the tracked defaults when local rules exist
+ok - the resolver refuses an advisor on a non-claude profile
+# all fm-dispatch-resolve tests passed
+exit=0
+=== fm-github-context-lib
+ok - the gate probes and verifies a fresh matching destination, returning its tuple
+ok - the gate re-probes a matching recorded tuple rather than trusting it as a shortcut
+ok - an account switch on an unchanged destination is caught at the gate, not at push time
+ok - the gate blocks unverifiable HTTP, HTTPS userinfo, ports, and SSH authorities before its fast path
+ok - intake accepts standard GitHub SSH authorities
+ok - the gate observes effective push and fetch remotes
+ok - the gate blocks a changed host or repository and never adopts the unselected destination
+ok - a missing verified record forces a re-probe rather than a trusted launch
+ok - the gate classifies signed-out, access-denied, network, and account-isolation failures correctly
+ok - the gate blocks a mismatched capability and target kind before its fast path
+ok - the gate blocks a malformed organization before its fast path
+ok - the gate blocks a malformed repository owner before its fast path
+ok - the gate reports an indeterminate bootstrap diagnostic when gh is not installed
+ok - authentication-context owner refusals emit bootstrap diagnostics
+ok - an organization-membership 404 stays indeterminate rather than a concrete authorization verdict
+exit=0
+=== fm-ci-workflow
+ok - only the full-ci label joins and supersedes the PR's group; other labels cancel nothing
+ok - an unlabelled outside PR runs only the quick checks and a failing Full suite naming full-ci
+ok - the full-ci label and later pushes run every job, and the verdict follows the lanes
+ok - main pushes, own branches and write-access authors still run every job and pass the verdict
+ok - an unrelated label runs no job on a waiting, labelled or owner PR
+ok - a late-finishing unrelated label run leaves a full-ci pass visible
+ok - an unrelated label after a failed or waiting suite leaves every earlier check as it was
+ok - the push skip variable changes nothing unless set, and then skips only the push run
+ok - the timing aggregate runs over successful lanes only, and the push skip still removes it
+ok - every ci.yml job carries a finite timeout
+ok - every ci.yml job belongs to one of the three timeout tiers
+ok - fast tier jobs share one 5 minute tripwire
+ok - normal tier jobs share one 30 minute budget
+ok - heavy tier is 45 minutes and every deadline job's ceiling matches its timeout and runner tier
+ok - every Linux job is pinned to ubuntu-24.04 and macOS runs only containment qualification
+exit=0
+ok - claude receives a correctly-quoted --advisor flag after --model and --effort
+ok - claude threads a full-model-id advisor even without model or effort flags
+ok - claude omits --advisor and records the default marker when no advisor is requested
+ok - an advisor is refused on a non-claude harness before any endpoint or metadata
+ok - an advisor is refused on a secondmate spawn before any endpoint or metadata
+ok - a recorded Sonnet 4.6 + Opus 5.5 advisor selection reaches the claude launch and refuses a dropped advisor
+ok - a ship spawn with an unverified GitHub destination refuses before any endpoint or record
+ok - a verified GitHub destination launches and records its gated selection
+# all fm-spawn-dispatch-profile tests passed
+ok - claude receives a correctly-quoted --advisor flag after --model and --effort
+ok - claude threads a full-model-id advisor even without model or effort flags
+ok - claude omits --advisor and records the default marker when no advisor is requested
+ok - an advisor is refused on a non-claude harness before any endpoint or metadata
+ok - an advisor is refused on a secondmate spawn before any endpoint or metadata
+ok - a recorded Sonnet 4.6 + Opus 5.5 advisor selection reaches the claude launch and refuses a dropped advisor
+ok - a ship spawn with an unverified GitHub destination refuses before any endpoint or record
+ok - a verified GitHub destination launches and records its gated selection
+# all fm-spawn-dispatch-profile tests passed
