@@ -82,8 +82,9 @@
 #     (ci IDs and descriptions repeat every round) stops blocking readiness once
 #     that next-round finding carries its own landed guarded disposition or that
 #     round resolved as daemon; a surviving review fix always refuses;
-#   - a non-review round closed by no-mistakes itself with no recorded decision
-#     (for example a ci auto-fix or a re-run check) resolves as daemon and needs
+#   - a non-review round closed by no-mistakes itself - one recorded with the
+#     auto_fix selection source (a ci auto-fix) or with no recorded decision (a
+#     re-run check or an active ci monitor) - resolves as daemon and needs
 #     no disposition, while every round resolved by a human decision must be
 #     accounted by a landed guarded response, so a direct `axi respond` to a
 #     document or ci gate refuses readiness as out-of-band.
@@ -995,7 +996,8 @@ review_round_resolution() {  # <round>; sets RESOLUTION (see "Authoritative revi
             | if ($sel | type) == "array" and ($sel | length) > 0
               then "fix:" + ($sel | map(tostring) | sort | join(","))
               else "unknown:no-mistakes recorded a fix for round \($round) without its finding IDs" end
-          elif $r.source == "auto_fix" then "auto_fix"
+          elif $r.source == "auto_fix" then
+            if $step == "review" then "auto_fix" else "daemon" end
           elif $r.source == "user_declined" then
             if $later or $r.status == "completed" then "approve"
             elif $r.status == "skipped" then "skip"

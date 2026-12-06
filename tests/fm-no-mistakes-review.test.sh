@@ -1998,11 +1998,12 @@ test_claude_missing_state_store_refuses() {
 }
 
 # Non-review gate fixtures. Findings are the shapes no-mistakes v1.106.1 records
-# in its state store: a CI-gate finding carries an "ci-N" id and an empty action,
-# and a document-step finding carries a slug id and an ask-user action.
+# in its state store: a parked CI-gate finding carries a "ci-N" id, an ask-user
+# action, the ci-check category, and the failing check's name, and a
+# document-step finding carries a slug id and an ask-user action.
 ci_finding() {  # <id> [check-name]
   jq -cn --arg id "$1" --arg check "${2:-Backend (ruff + mypy + pytest)}" \
-    '{id:$id,severity:"warning",description:("CI check failing: " + $check),action:""}'
+    '{id:$id,severity:"warning",description:("CI check failing: " + $check),action:"ask-user",category:"ci-check",check:$check}'
 }
 
 document_finding() {  # <id>
@@ -2174,6 +2175,28 @@ test_pending_gate_refuses_and_daemon_rounds_need_nothing() {
   pass "an open gate refuses readiness while rounds no-mistakes resolved itself need no disposition"
 }
 
+test_ci_auto_fix_rounds_resolve_as_daemon() {
+  local d out
+  # no-mistakes v1.106.1 records a ci round it fixed itself with selection source
+  # auto_fix, not with no decision.
+  d=$(new_gate_case ci-auto-fix ci completed "[{\"findings\":[$(ci_finding ci-1)]},null]" null '[{"source":"auto_fix"}]')
+  printf '1\n' > "$d/fake-state/phase"
+  out=$(run_driver "$d" audit-ready 2>&1) || fail "an auto-fixed ci round refused readiness: $out"
+  assert_contains "$out" 'ready:' "an auto-fixed ci round was not reported ready"
+  [ ! -e "$(gate_ledger "$d" ci)" ] || fail "an auto-fixed ci round created a gate ledger"
+
+  # The recorded real shape: two auto-fixed rounds repeating ci-1, then a parked
+  # round answered through the guard whose fix round passes.
+  d=$(new_gate_case ci-auto-fix-parked ci fix_review \
+    "[{\"findings\":[$(ci_finding ci-1)]},{\"findings\":[$(ci_finding ci-1)]},{\"findings\":[$(ci_finding ci-1)]}]" \
+    null '[{"source":"auto_fix"},{"source":"auto_fix"}]')
+  out=$(run_driver "$d" respond --fix ci-1 2>&1) || fail "the parked ci round after auto-fixes was refused: $out"
+  assert_contains "$out" 'round=3 action=fix findings=ci-1 step=ci' "the parked ci fix was not recorded"
+  out=$(run_driver "$d" audit-ready 2>&1) || fail "auto-fixed ci rounds before a guarded fix refused readiness: $out"
+  assert_contains "$out" 'ready: https://github.com/example/repo/pull/11' "auto-fixed ci readiness omitted the PR"
+  pass "ci rounds no-mistakes auto-fixed resolve as daemon and need no disposition"
+}
+
 test_fix_declines_informational_findings_for_v1106() {
   local d out call
   d=$(new_case noop-ignore)
@@ -2276,6 +2299,7 @@ test_gate_selection_refuses_foreign_ids_partial_sets_and_questions
 test_unguarded_or_ambiguous_parked_gates_refuse
 test_direct_gate_response_refuses_readiness
 test_pending_gate_refuses_and_daemon_rounds_need_nothing
+test_ci_auto_fix_rounds_resolve_as_daemon
 test_fix_declines_informational_findings_for_v1106
 test_abbreviated_unreferenced_isolated_head_is_imported
 test_ci_fix_surviving_into_answered_round_reaches_ready
