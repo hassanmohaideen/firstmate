@@ -33,6 +33,15 @@ test_default_portable_run_matches_ci_image() {
     fail "fm-ci-local: expected an amd64 build of the tool image; got: $(cat "$LOG")"
   grep -q '^STDIN FROM ubuntu:24.04 ' "$LOG" ||
     fail "fm-ci-local: tool image must derive from CI's ubuntu:24.04; got: $(cat "$LOG")"
+  python3 - "$LOG" <<'PY' || fail "fm-ci-local: tool image lacks an interpreter the suites require; got: $(cat "$LOG")"
+import shlex, sys
+recipe = next(line for line in open(sys.argv[1]) if line.startswith("STDIN "))
+words = shlex.split(recipe)
+first = words.index("--no-install-recommends") + 1
+packages = set(words[first:words.index("&&", first)])
+missing = {"bash", "git", "python3", "ruby"} - packages
+assert not missing, missing
+PY
   grep -q "^CALL <run> <--rm> <--platform> <linux/amd64> <--user> <$(id -u):$(id -g)> .*<-v> <$ROOT:$ROOT> .*<-w> <$ROOT> <fm-ci-local:ubuntu-24.04> <bash> <-c> .*<fm-ci-local> <--portable>\$" "$LOG" ||
     fail "fm-ci-local: expected a non-root run of the portable suite in the checkout; got: $(cat "$LOG")"
   pass "fm-ci-local: default run builds from ubuntu:24.04 amd64 and runs --portable as the caller"

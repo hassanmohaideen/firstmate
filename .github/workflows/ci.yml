@@ -5,42 +5,136 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+    # labeled lets the full-ci go-ahead start the full suite; see the
+    # outside pull request gate below.
+    types: [opened, synchronize, reopened, labeled]
 
 permissions:
   contents: read
 
+# Supersession: a new push to the same PR replaces that PR's in-flight CI
+# instead of letting superseded heads keep the full hosted-runner fan-out, and
+# main pushes share one group so only the newest merge's run finishes; it
+# covers the merges before it, each of which passed the full suite as a PR.
+# A label other than full-ci gets a unique, non-cancelling group, so adding
+# one never cancels a running suite. Evidence and rationale: the September 12
+# Actions starvation report, section 3 "Workflow mechanics to ship first", and
+# the October 28 concurrency measurements behind the full-ci gate.
+# The compliance workflow deliberately keeps its own event-specific groups; do
+# not collapse it onto this simpler shape.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ (github.event_name == 'push' && 'main') || (github.event.action == 'labeled' && github.event.label.name != 'full-ci' && github.run_id) || github.event.pull_request.number }}
+  cancel-in-progress: ${{ !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
+
+# Timeout policy: docs/fm-test-portable-shards.md "Timeouts" owns the three
+# tiers (fast 5, normal 30, heavy 45 minutes) and their rationale;
+# tests/fm-ci-workflow.test.sh guards this workflow. A deadline-consuming test
+# job also sets FM_CI_JOB_CEILING_SECS to its timeout-minutes * 60, from which
+# bin/fm-ci-deadlines.sh derives the interior deadlines, and
+# bin/fm-test-run.sh --check-coverage proves each lane's schedule fits its tier.
+
+# Fork opt-out: a fork sets the repository variable FM_CI_SKIP_PUSH to 1 to
+# skip the push run without a tracked edit that drifts from upstream; unset,
+# every job runs exactly as before. The skip is a job-level condition, repeated per job
+# because workflow syntax has no shared anchor, and never a trigger filter: a
+# job skipped by its condition reports success, while a workflow filtered out
+# at the trigger stays pending and blocks the merge. CONTRIBUTING.md documents
+# the variables.
+#
+# Outside pull request gate: the full suite (lint, containment qualification,
+# every test lane, and the timing aggregate) runs on main pushes, PRs from this repository's own
+# branches, PRs whose author has write access (OWNER, MEMBER, COLLABORATOR),
+# and PRs carrying the full-ci label, which the maintainer or their fleet adds
+# when a PR is picked up for review. Any other PR runs only the coverage guard
+# and the invariants, and the Full suite job fails naming the label, so no
+# outside PR looks fully tested before the go-ahead. A label event for any
+# other label runs nothing: a PR still waiting for the go-ahead already carries
+# the failing verdict from its push. Contributors already lint and test
+# locally through no-mistakes. GitHub still publishes a skipped check for every
+# job of that label event's run, and a newer skipped check with a job's own name would
+# replace and mask an earlier failure, so each job that skips there takes a
+# "Not run for label - " name prefix instead. The condition is repeated per job
+# for the same reason as the fork opt-out; CONTRIBUTING.md documents the label.
+# Runner pin: every Linux job runs on ubuntu-24.04 rather than ubuntu-latest,
+# which moved to 26.04 and breaks tests environmentally (a tmux 3.6 behavior
+# change and per-script budget kills on the slower runner). Unpin in a follow-up
+# once the suite passes on 26.04.
 jobs:
   lint:
-    name: Lint shell scripts
-    # Pinned to 24.04: ubuntu-latest moved to 26.04 which breaks three tests
-    # environmentally (tmux 3.6 behavior change, per-script budget kill on
-    # slower runner). Unpin in a follow-up once tests pass on 26.04.
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Lint ${{ matrix.partition }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    # Normal tier (see the timeout policy above).
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      # Cache key hashes the installers, which own the archive SHA-256 pins.
+      # The installers skip download (and checksum verification) when the
+      # pinned version is already at the destination, so a pin-only key would
+      # keep a stale binary; changing a checksum in an installer must miss
+      # this cache so the installer re-downloads and re-verifies.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/fm-ci-tools
+          key: fm-ci-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/fm-install-shellcheck.sh', 'bin/fm-install-actionlint.sh') }}
       - name: Install pinned ShellCheck
         run: |
           set -eu
-          bin/fm-install-shellcheck.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      # Single owner of the lint definition (file set + config + version). Do not
-      # re-spell the shellcheck command here; keep CI and the pre-push gate on it.
-      # FM_LINT_JOBS only widens the bounded worker pool to the runner's four
-      # vCPUs; composition, diagnostics order, and exit selection are identical
-      # at every worker count (bin/fm-lint.sh header).
-      - env:
-          FM_LINT_JOBS: 4
-        run: bin/fm-lint.sh
+          bin/fm-install-shellcheck.sh "$RUNNER_TEMP/fm-ci-tools"
+          echo "$RUNNER_TEMP/fm-ci-tools" >> "$GITHUB_PATH"
+      - name: Install pinned actionlint
+        run: |
+          set -eu
+          bin/fm-install-actionlint.sh "$RUNNER_TEMP/fm-ci-tools"
+          echo "$RUNNER_TEMP/fm-ci-tools" >> "$GITHUB_PATH"
+      # Single owner of the lint definition (shell file set, config, version,
+      # and GitHub workflow lint). Do not re-spell the checks here; keep CI
+      # and the pre-push gate on this script so a self-broken ci.yml still
+      # fails locally before merge. Pull requests lint changed files (full
+      # source-aware analysis); main pushes, lint-tooling diffs, and diffs
+      # that change a sourced helper keep the full canonical gate.
+      - name: Lint canonical partition
+        env:
+          # Fail closed rather than lint uncapped when a configured per-root
+          # bound (wall deadline or memory rlimit) cannot be enforced here.
+          FM_LINT_REQUIRE_BOUNDS: '1'
+          FM_LINT_JOBS: '1'
+          FM_LINT_CHANGED: ${{ github.event_name == 'pull_request' && '1' || '0' }}
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-lint"
+          extra=()
+          if [ "$FM_LINT_CHANGED" = 1 ]; then
+            extra+=(--changed)
+          fi
+          bin/fm-lint.sh --partition "${{ matrix.partition }}of${{ strategy.job-total }}" \
+            --telemetry "$RUNNER_TEMP/fm-lint/partition-${{ matrix.partition }}.tsv" \
+            "${extra[@]}"
+      - name: Upload lint telemetry
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-lint-telemetry-${{ matrix.partition }}
+          path: |
+            ${{ runner.temp }}/fm-lint/partition-${{ matrix.partition }}.tsv
+            ${{ runner.temp }}/fm-lint/partition-${{ matrix.partition }}.roots.tsv
+          if-no-files-found: warn
 
   # Deterministic proof that portable parallel shards + portable serial + Herdr
   # equal the complete tests/*.test.sh inventory with no missing or duplicates,
-  # and that the portable serial and real-Herdr CI shards each partition their
-  # required lane exactly.
+  # and that the portable serial CI shards partition that serial lane exactly.
   test-coverage:
-    name: Test coverage guard
-    runs-on: ubuntu-24.04  # pinned; see lint job comment
-    timeout-minutes: 10
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Test coverage guard
+    runs-on: ubuntu-24.04
+    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
+    # Fast tier (see the timeout policy above).
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
       - name: Prove complete regression partition
@@ -54,13 +148,15 @@ jobs:
   # macOS as well as Linux, so Darwin containment is proven end to end and not
   # only at the primitive level.
   test-containment-qualification:
-    name: Containment qualification and executor behavior (${{ matrix.os }})
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Containment qualification and executor behavior (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 10
+    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    # Normal tier (see the timeout policy above).
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest]  # ubuntu pinned; see lint job comment
+        os: [ubuntu-24.04, macos-latest]  # ubuntu pinned; see the runner pin note above
     steps:
       # This job qualifies the kernel primitive and drives the executor fixtures,
       # which each embed their own fixture deadlines; it consumes none of the
@@ -101,14 +197,16 @@ jobs:
   # Two duration-balanced portable parallel shards of the Phase 2 proven-isolated
   # set only. Composition owner: bin/fm-test-run.sh (docs/fm-test-portable-shards.md).
   tests-portable-parallel-1:
-    name: Behavior portable parallel 1
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior portable parallel 1
     needs: test-containment-qualification
-    runs-on: ubuntu-24.04  # pinned; see lint job comment
+    runs-on: ubuntu-24.04
+    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    # Heavy tier (see the timeout policy above).
+    timeout-minutes: 45
     env:
+      # Must equal timeout-minutes * 60; bin/fm-test-run.sh --lane-ceiling-secs owns it.
+      FM_CI_JOB_CEILING_SECS: 2700
       FM_TEST_CONTAINMENT: required
-    # Measured shard wall is ~1 min of serial sum on proven scripts; this cap is
-    # a hang tripwire with margin, not the expected healthy end of the lane.
-    timeout-minutes: 10
     steps:
       # Anchor T0 before checkout so the deadline budget (single owner:
       # bin/fm-ci-deadlines.sh, expanded right after checkout) covers checkout
@@ -121,21 +219,36 @@ jobs:
           persist-credentials: false
       - name: Expand test-deadline budget
         run: bin/fm-ci-deadlines.sh >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/fm-ci-tools
+          key: fm-ci-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/fm-install-shellcheck.sh', 'bin/fm-install-actionlint.sh') }}
       - name: Install pinned ShellCheck
         run: |
           set -eu
-          bin/fm-install-shellcheck.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          bin/fm-install-shellcheck.sh "$RUNNER_TEMP/fm-ci-tools"
+          echo "$RUNNER_TEMP/fm-ci-tools" >> "$GITHUB_PATH"
+      - name: Install pinned actionlint
+        run: |
+          set -eu
+          bin/fm-install-actionlint.sh "$RUNNER_TEMP/fm-ci-tools"
+          echo "$RUNNER_TEMP/fm-ci-tools" >> "$GITHUB_PATH"
       - name: Install tasks-axi
         run: |
           set -eu
           npm install -g tasks-axi
           tasks-axi --version
+      - name: Install the Pi package for the Pi extension tests
+        run: |
+          set -eu
+          npm install -g @earendil-works/pi-coding-agent
+          npm ls -g --depth 0 @earendil-works/pi-coding-agent
       - name: Run portable parallel shard 1
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-test"
-          bin/fm-test-run.sh --lane portable-parallel-1 \
+          bin/fm-test-run.sh --lane portable-parallel-1 --jobs 2 \
+            --fail-on-gate-skip 'Pi extension typecheck prerequisite not found' \
             --enforce-duration-budgets \
             --json "$RUNNER_TEMP/fm-test/fm-test-timing-portable-parallel-1.json"
       - name: Upload shard 1 timing artifact
@@ -147,11 +260,15 @@ jobs:
           if-no-files-found: warn
 
   tests-portable-parallel-2:
-    name: Behavior portable parallel 2
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior portable parallel 2
     needs: test-containment-qualification
-    runs-on: ubuntu-24.04  # pinned; see lint job comment
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    # Heavy tier (see the timeout policy above).
+    timeout-minutes: 45
     env:
+      # Must equal timeout-minutes * 60; bin/fm-test-run.sh --lane-ceiling-secs owns it.
+      FM_CI_JOB_CEILING_SECS: 2700
       FM_TEST_CONTAINMENT: required
     steps:
       # Anchor T0 before checkout so the deadline budget (single owner:
@@ -165,21 +282,36 @@ jobs:
           persist-credentials: false
       - name: Expand test-deadline budget
         run: bin/fm-ci-deadlines.sh >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/fm-ci-tools
+          key: fm-ci-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/fm-install-shellcheck.sh', 'bin/fm-install-actionlint.sh') }}
       - name: Install pinned ShellCheck
         run: |
           set -eu
-          bin/fm-install-shellcheck.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          bin/fm-install-shellcheck.sh "$RUNNER_TEMP/fm-ci-tools"
+          echo "$RUNNER_TEMP/fm-ci-tools" >> "$GITHUB_PATH"
+      - name: Install pinned actionlint
+        run: |
+          set -eu
+          bin/fm-install-actionlint.sh "$RUNNER_TEMP/fm-ci-tools"
+          echo "$RUNNER_TEMP/fm-ci-tools" >> "$GITHUB_PATH"
       - name: Install tasks-axi
         run: |
           set -eu
           npm install -g tasks-axi
           tasks-axi --version
+      - name: Install the Pi package for the Pi extension tests
+        run: |
+          set -eu
+          npm install -g @earendil-works/pi-coding-agent
+          npm ls -g --depth 0 @earendil-works/pi-coding-agent
       - name: Run portable parallel shard 2
         run: |
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-test"
-          bin/fm-test-run.sh --lane portable-parallel-2 \
+          bin/fm-test-run.sh --lane portable-parallel-2 --jobs 2 \
+            --fail-on-gate-skip 'Pi extension typecheck prerequisite not found' \
             --enforce-duration-budgets \
             --json "$RUNNER_TEMP/fm-test/fm-test-timing-portable-parallel-2.json"
       - name: Upload shard 2 timing artifact
@@ -197,20 +329,21 @@ jobs:
   # and the shard count both belong to bin/fm-test-run.sh, which refuses a lane
   # whose "ofN" disagrees with it (docs/fm-test-portable-shards.md).
   tests-portable-serial:
-    name: Behavior portable serial ${{ matrix.shard }}
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior portable serial ${{ matrix.shard }}
     needs: test-containment-qualification
-    runs-on: ubuntu-24.04  # pinned; see lint job comment
+    runs-on: ubuntu-24.04
+    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    # Heavy tier (see the timeout policy above).
+    timeout-minutes: 45
     env:
+      # Must equal timeout-minutes * 60; bin/fm-test-run.sh --lane-ceiling-secs owns it.
+      FM_CI_JOB_CEILING_SECS: 2700
       FM_TEST_CONTAINMENT: required
-    # Current measured hints total about 38 min of serial work; the balanced
-    # shards are about 3.8 min each. Cap is a hang tripwire with margin, not
-    # the expected healthy end of the lane.
-    timeout-minutes: 10
     strategy:
       # Every shard reports so one failure never hides another shard's result.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       # Anchor T0 before checkout so the deadline budget (single owner:
       # bin/fm-ci-deadlines.sh, expanded right after checkout) covers checkout
@@ -223,11 +356,20 @@ jobs:
           persist-credentials: false
       - name: Expand test-deadline budget
         run: bin/fm-ci-deadlines.sh >> "$GITHUB_ENV"
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/fm-ci-tools
+          key: fm-ci-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('bin/fm-install-shellcheck.sh', 'bin/fm-install-actionlint.sh') }}
       - name: Install pinned ShellCheck
         run: |
           set -eu
-          bin/fm-install-shellcheck.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          bin/fm-install-shellcheck.sh "$RUNNER_TEMP/fm-ci-tools"
+          echo "$RUNNER_TEMP/fm-ci-tools" >> "$GITHUB_PATH"
+      - name: Install pinned actionlint
+        run: |
+          set -eu
+          bin/fm-install-actionlint.sh "$RUNNER_TEMP/fm-ci-tools"
+          echo "$RUNNER_TEMP/fm-ci-tools" >> "$GITHUB_PATH"
       - name: Require tmux for e2e tests
         run: |
           set -eu
@@ -241,6 +383,14 @@ jobs:
           set -eu
           npm install -g tasks-axi
           tasks-axi --version
+      # Runtime-facing Pi extension probes need the installed public package
+      # to avoid capability skips. tests/fm-pi-primary-types.test.sh owns its
+      # separate compiler dependencies.
+      - name: Install the Pi package for the Pi extension tests
+        run: |
+          set -eu
+          npm install -g @earendil-works/pi-coding-agent
+          npm ls -g --depth 0 @earendil-works/pi-coding-agent
       - name: Run portable serial shard ${{ matrix.shard }}
         env:
           # job-total rather than a literal, so shrinking or growing the matrix
@@ -252,6 +402,7 @@ jobs:
           set -eu
           mkdir -p "$RUNNER_TEMP/fm-test"
           bin/fm-test-run.sh --lane "$FM_SERIAL_LANE" \
+            --fail-on-gate-skip 'Pi extension typecheck prerequisite not found' \
             --enforce-duration-budgets \
             --json "$RUNNER_TEMP/fm-test/fm-test-timing-portable-serial-${FM_SERIAL_SHARD}.json"
       - name: Upload portable serial shard ${{ matrix.shard }} timing artifact
@@ -273,13 +424,15 @@ jobs:
   # platform invariant fails (focus, cleanup, default-session tripwire), keep
   # the failure evidence and move the job to macOS rather than skip assertions.
   tests-herdr:
-    name: Behavior tests (Herdr ${{ matrix.shard }})
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior tests (Herdr ${{ matrix.shard }})
     needs: test-containment-qualification
-    runs-on: ubuntu-24.04  # pinned; see lint job comment
-    # Real Herdr is slower than the portable suite; this is a hang tripwire,
-    # not the expected healthy end of the lane (balanced shards are under
-    # five minutes each).
-    timeout-minutes: 10
+    runs-on: ubuntu-24.04
+    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    # Normal tier (see the timeout policy above).
+    timeout-minutes: 30
+    env:
+      # Must equal timeout-minutes * 60; bin/fm-test-run.sh --lane-ceiling-secs owns it.
+      FM_CI_JOB_CEILING_SECS: 1800
     strategy:
       # Every shard reports so one failure never hides another shard's result.
       fail-fast: false
@@ -412,7 +565,7 @@ jobs:
               )
           except (subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
               subprocess.run(["herdr", "session", "list", "--json"], check=False)
-              raise SystemExit(f"job-owned Herdr cleanup failed before T0+480: {exc}")
+              raise SystemExit(f"job-owned Herdr cleanup failed before the cleanup deadline: {exc}")
           PY
       - name: Upload Herdr shard ${{ matrix.shard }} timing and diagnostics
         if: always()
@@ -425,16 +578,120 @@ jobs:
             ${{ runner.temp }}/fm-herdr/default-server.log
           if-no-files-found: warn
 
+  # Required real-herdr-core (`hc`) lane: pinned install, serial hc family,
+  # hard-fail on "skip: hc not found". Mirrors tests-herdr's posture: the
+  # lab (bin/fm-hc-lab.sh) gives each session a private core, a fleet-state
+  # tripwire, and a serve/hold daemon sweep at teardown.
+  tests-hc:
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior tests (herdr-core)
+    runs-on: ubuntu-24.04
+    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    needs: test-containment-qualification
+    # Normal tier (see the timeout policy above).
+    timeout-minutes: 30
+    env:
+      # Must equal timeout-minutes * 60; bin/fm-test-run.sh --lane-ceiling-secs owns it.
+      FM_CI_JOB_CEILING_SECS: 1800
+    steps:
+      # Anchor T0 before checkout so the deadline budget (single owner:
+      # bin/fm-ci-deadlines.sh, expanded right after checkout) covers checkout
+      # and tool setup, not only the test run itself.
+      - name: Anchor test-deadline T0
+        run: echo "FM_TEST_JOB_T0_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Expand test-deadline budget
+        run: bin/fm-ci-deadlines.sh >> "$GITHUB_ENV"
+      - name: Require tools for real herdr-core
+        run: |
+          set -eu
+          command -v jq >/dev/null || { echo "::error::jq is required"; exit 1; }
+          command -v curl >/dev/null || { echo "::error::curl is required"; exit 1; }
+          command -v tar >/dev/null || { echo "::error::tar is required"; exit 1; }
+          command -v sha256sum >/dev/null || { echo "::error::sha256sum is required"; exit 1; }
+          jq --version
+      - name: Install pinned herdr-core
+        run: |
+          set -eu
+          bin/fm-install-hc.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Install pinned Treehouse
+        run: |
+          set -eu
+          bin/fm-install-treehouse.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Assert herdr-core pin and Treehouse presence
+        run: |
+          set -eu
+          command -v herdr-core >/dev/null || { echo "::error::herdr-core not on PATH after install"; exit 1; }
+          command -v treehouse >/dev/null || { echo "::error::treehouse not on PATH after install"; exit 1; }
+          herdr-core --version
+          treehouse --version
+          version=$(herdr-core --version | awk '{print $2; exit}')
+          [ "$version" = "0.1.14" ] || {
+            echo "::error::expected exact herdr-core pin 0.1.14, got ${version:-<empty>}"
+            exit 1
+          }
+      - name: Snapshot pre-suite hc lab sessions
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-hc"
+          bin/fm-hc-ci-cleanup.sh snapshot "$RUNNER_TEMP/fm-hc/sessions-before.txt"
+      - name: Run hc family (serial, required)
+        id: run-real-hc-family
+        env:
+          # Like real Herdr, the hc lab runs job-owned daemons reached over
+          # runner-owned sockets that a leased identity could not share, so
+          # this integration lane runs developer-non-enforcing explicitly.
+          FM_TEST_CONTAINMENT: developer-non-enforcing
+        run: |
+          set -eu
+          mkdir -p "$RUNNER_TEMP/fm-test"
+          # Pin the same resolved binary for the adapter, lab, and cleanup.
+          export FM_HC_BIN
+          FM_HC_BIN=$(command -v herdr-core)
+          # Serial only. Fail if any script reports hc not found. Live
+          # harness credential tests stay outside this family (opt-in env only).
+          bin/fm-test-run.sh --family hc \
+            --fail-on-gate-skip 'hc not found' \
+            --enforce-duration-budgets \
+            --json "$RUNNER_TEMP/fm-test/fm-test-timing-hc.json"
+      - name: Cleanup job-owned hc lab sessions
+        id: cleanup-hc-lab-sessions
+        if: always()
+        run: |
+          set -eu
+          export FM_HC_BIN
+          FM_HC_BIN=$(command -v herdr-core)
+          bin/fm-hc-ci-cleanup.sh teardown "$RUNNER_TEMP/fm-hc/sessions-before.txt" || {
+            echo "::warning::lab session cleanup reported a problem; see logs"
+            exit 1
+          }
+      - name: Upload hc timing and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-test-timing-hc-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fm-test/
+            ${{ runner.temp }}/fm-hc/sessions-before.txt
+          if-no-files-found: warn
+
   # Aggregate per-lane timing into one summary artifact for critical-path review.
   tests-timing-aggregate:
-    name: Behavior timing aggregate
-    runs-on: ubuntu-24.04  # pinned; see lint job comment
-    timeout-minutes: 10
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior timing aggregate
+    runs-on: ubuntu-24.04
+    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+    # Fast tier (see the timeout policy above).
+    timeout-minutes: 5
     needs:
+      - lint
       - tests-portable-parallel-1
       - tests-portable-parallel-2
       - tests-portable-serial
       - tests-herdr
+      - tests-hc
     # Aggregate only a complete set of successful lane artifacts. The
     # aggregator still rejects incomplete evidence when invoked; running it
     # after a prerequisite was skipped cannot produce useful lane evidence and
@@ -462,6 +719,12 @@ jobs:
           bin/fm-test-run.sh --aggregate-json \
             "$RUNNER_TEMP/fm-test/fm-test-timing-aggregate.json" \
             --from-ci-artifacts "$RUNNER_TEMP/fm-test-aggregate"
+      - name: Download lint telemetry
+        uses: actions/download-artifact@v4
+        with:
+          pattern: fm-lint-telemetry-*
+          path: ${{ runner.temp }}/fm-lint-aggregate
+          merge-multiple: true
       - name: Upload aggregate timing artifact
         if: always()
         uses: actions/upload-artifact@v4
@@ -471,15 +734,23 @@ jobs:
           if-no-files-found: warn
 
   invariants:
-    name: Repo invariants
-    runs-on: ubuntu-24.04  # pinned; see lint job comment
-    timeout-minutes: 10
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Repo invariants
+    runs-on: ubuntu-24.04
+    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
+    # Fast tier (see the timeout policy above).
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
-      - name: Symlinks must stay intact
+      - name: Compatibility pointers must stay intact
         run: |
           set -eu
-          [ "$(readlink CLAUDE.md)" = "AGENTS.md" ] || { echo "::error::CLAUDE.md must be a symlink to AGENTS.md"; exit 1; }
+          [ ! -L CLAUDE.md ] || { echo "::error::CLAUDE.md must be a real @AGENTS.md pointer file, not a symlink"; exit 1; }
+          tmp=$(mktemp)
+          trap 'rm -f "$tmp"' EXIT
+          printf '%s\n' \
+            '<!-- Points Claude at AGENTS.md via import; edit AGENTS.md, not this file. -->' \
+            '@AGENTS.md' >"$tmp"
+          cmp -s CLAUDE.md "$tmp" || { echo "::error::CLAUDE.md must be the canonical @AGENTS.md pointer"; exit 1; }
           [ "$(readlink .claude/skills)" = "../.agents/skills" ] || { echo "::error::.claude/skills must be a symlink to ../.agents/skills"; exit 1; }
       - name: Personal fleet paths must not be tracked
         run: |
@@ -490,3 +761,43 @@ jobs:
             printf '%s\n' "$tracked"
             exit 1
           fi
+
+  # The Full suite verdict: one check that fails until an outside PR has the
+  # full-ci go-ahead and otherwise fails when any lane failed or was cancelled.
+  # It runs even when every lane is skipped, because a skipped job would read
+  # as passing. On an unrelated label event it skips under the prefixed name
+  # like every other job: that run is never cancelled, so a verdict it computed
+  # from its older event could finish after, and mask, a later full-ci pass.
+  full-suite:
+    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Full suite
+    runs-on: ubuntu-24.04
+    # Fast tier (see the timeout policy above).
+    timeout-minutes: 5
+    needs:
+      - lint
+      - test-coverage
+      - test-containment-qualification
+      - tests-portable-parallel-1
+      - tests-portable-parallel-2
+      - tests-portable-serial
+      - tests-herdr
+      - tests-hc
+      - tests-timing-aggregate
+      - invariants
+    if: ${{ always() && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}
+    steps:
+      - name: Require the full-ci go-ahead and passing lanes
+        env:
+          FM_CI_FULL: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository || github.event.pull_request.author_association == 'OWNER' || github.event.pull_request.author_association == 'MEMBER' || github.event.pull_request.author_association == 'COLLABORATOR' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
+          FM_CI_LANES_FAILED: ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}
+        run: |
+          set -eu
+          if [ "$FM_CI_FULL" != true ]; then
+            echo "::error::The full suite runs on outside pull requests only after a maintainer adds the full-ci label; see CONTRIBUTING.md."
+            exit 1
+          fi
+          if [ "$FM_CI_LANES_FAILED" = true ]; then
+            echo "::error::A full-suite job failed or was cancelled; see the failed jobs in this run."
+            exit 1
+          fi
+          echo "Full suite passed."

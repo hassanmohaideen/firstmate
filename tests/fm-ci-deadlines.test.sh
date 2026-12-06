@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # tests/fm-ci-deadlines.test.sh - unit tests for the single owner of the CI
 # test-job deadline budget (bin/fm-ci-deadlines.sh). Pins the schedule, its
-# ordering, its tie to the 10-minute timeout-minutes ceiling, and both the
-# sourced (define-only) and executed (emit) contracts. Pure, no backend.
+# ordering, the default 600s ceiling, the per-lane FM_CI_JOB_CEILING_SECS tier
+# with its fixed reserves, and both the sourced (define-only) and executed
+# (emit) contracts. Pure, no backend.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -12,6 +13,7 @@ SCRIPT="$ROOT/bin/fm-ci-deadlines.sh"
 
 # --- sourced contract: defines constants and a function, emits nothing --------
 
+unset FM_CI_JOB_CEILING_SECS
 # shellcheck disable=SC1090
 sourced_output=$(. "$SCRIPT")
 [ -z "$sourced_output" ] || fail "sourcing must define only and print nothing, got: $sourced_output"
@@ -82,3 +84,42 @@ set -e 2>/dev/null || true
 printf '%s\n' "$bad_out" | grep -q 'non-negative integer' \
   || fail "a rejected T0 must explain the requirement: $bad_out"
 pass "executed mode rejects a non-integer T0 with a clear non-zero failure"
+
+# --- per-lane job ceiling: fixed reserves below FM_CI_JOB_CEILING_SECS --------
+
+expected_env_for() { # <t0> <ceiling>
+  local t0=$1 c=$2
+  printf 'FM_TEST_JOB_T0_EPOCH=%s\n' "$t0"
+  printf 'FM_TEST_ORDINARY_DEADLINE_EPOCH=%s\n' "$((t0 + c - 120))"
+  printf 'FM_TEST_TERMINAL_DEADLINE_EPOCH=%s\n' "$((t0 + c - 100))"
+  printf 'FM_TEST_CLEANUP_DEADLINE_EPOCH=%s\n' "$((t0 + c - 70))"
+  printf 'FM_TEST_CEILING_DEADLINE_EPOCH=%s\n' "$((t0 + c))"
+}
+
+for ceiling in 1800 2700; do
+  [ "$(FM_CI_JOB_CEILING_SECS=$ceiling "$SCRIPT" 1000)" = "$(expected_env_for 1000 "$ceiling")" ] \
+    || fail "executed with FM_CI_JOB_CEILING_SECS=$ceiling produced the wrong schedule"
+  sourced=$(FM_CI_JOB_CEILING_SECS=$ceiling bash -c '. "$1" && printf "%s %s %s %s" "$FM_CI_DEADLINE_OFFSET_ORDINARY" "$FM_CI_DEADLINE_OFFSET_TERMINAL" "$FM_CI_DEADLINE_OFFSET_CLEANUP" "$FM_CI_DEADLINE_OFFSET_CEILING"' _ "$SCRIPT")
+  [ "$sourced" = "$((ceiling - 120)) $((ceiling - 100)) $((ceiling - 70)) $ceiling" ] \
+    || fail "sourcing with FM_CI_JOB_CEILING_SECS=$ceiling defined the wrong offsets: $sourced"
+done
+[ "$(FM_CI_JOB_CEILING_SECS=600 "$SCRIPT" 1000)" = "$(expected_env 1000)" ] \
+  || fail "an explicit 600s ceiling must equal the default schedule"
+pass "FM_CI_JOB_CEILING_SECS sets the ceiling and keeps the fixed reserves below it"
+
+for bad in 299 abc -5 ''; do
+  set +e
+  bad_out=$(FM_CI_JOB_CEILING_SECS=$bad "$SCRIPT" 1000 2>&1)
+  bad_rc=$?
+  set -e 2>/dev/null || true
+  if [ -z "$bad" ]; then
+    # An empty value means unset: the default ceiling applies.
+    [ "$bad_rc" -eq 0 ] && [ "$bad_out" = "$(expected_env 1000)" ] \
+      || fail "an empty FM_CI_JOB_CEILING_SECS must fall back to the default ceiling"
+    continue
+  fi
+  [ "$bad_rc" -eq 2 ] || fail "FM_CI_JOB_CEILING_SECS=$bad must exit 2, got $bad_rc"
+  printf '%s\n' "$bad_out" | grep -q 'FM_CI_JOB_CEILING_SECS' \
+    || fail "a rejected ceiling must name FM_CI_JOB_CEILING_SECS: $bad_out"
+done
+pass "a non-integer or below-minimum ceiling is refused rather than used"

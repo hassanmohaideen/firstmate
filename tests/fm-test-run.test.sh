@@ -100,28 +100,39 @@ init_changed_fixture_repo() {
   local repo=$1 script
   mkdir -p "$repo/bin" "$repo/tests"
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
   cp "$SUPERVISOR" "$repo/bin/fm-test-supervisor.py"
   cp "$DEADLINES_LIB" "$repo/bin/fm-ci-deadlines.sh"
-  chmod +x "$repo/bin/fm-test-supervisor.py"
-  chmod +x "$repo/bin/fm-test-run.sh"
+  cp "$ROOT/tests/fm-test-ci-timings.tsv" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm-test-supervisor.py"
   for script in \
     fm-brief.test.sh \
     fm-ask-user-authority.test.sh \
+    fm-documentation-audiences.test.sh \
+    fm-test-isolation-proof.test.sh \
+    fm-test-run.test.sh \
+    fm-test-fixtures.test.sh \
     fm-cd-pretool-check.test.sh \
     fm-daemon.test.sh \
+    fm-harness-adapter-instructions-live-e2e.test.sh \
+    fm-harness-adapter-references.test.sh \
     fm-backend-herdr-smoke.test.sh \
     fm-secondmate-safety.test.sh \
     fm-session-start.test.sh \
     fm-afk-pi-herdr-return-e2e.test.sh \
     fm-backend.test.sh \
+    fm-pr-merge.test.sh \
     fm-rtk-fs-events.test.sh \
     fm-rtk-exec-trace.test.sh \
-    fm-pr-merge.test.sh \
+    fm-procevent-quota.test.sh \
+    fm-quota-choose.test.sh \
     fm-pi-watch-extension.test.sh \
+    fm-pi-windows-shell-invocation.test.sh \
     fm-afk-return.test.sh \
     fm-bearings-snapshot.test.sh \
     fm-backend-cmux.test.sh \
     fm-backend-zellij.test.sh \
+    fm-control-herdr-smoke.test.sh \
     fm-backend-orca.test.sh; do
     printf '#!/usr/bin/env bash\n# tests/lib.sh\n' >"$repo/tests/$script"
     chmod +x "$repo/tests/$script"
@@ -131,15 +142,49 @@ init_changed_fixture_repo() {
   : >"$repo/tests/helpers/fs-event-monitor.py"
   : >"$repo/tests/fm-backend-herdr-eventwait.test.py"
   : >"$repo/bin/fm-supervisor-target-lib.sh"
+  : >"$repo/bin/fm-control-lib.sh"
+  : >"$repo/bin/fm-timeout-lib.sh"
+  : >"$repo/bin/fm-procevent-quota.sh"
+  : >"$repo/bin/fm-quota-axi-lib.sh"
+  : >"$repo/bin/fm-quota-choose.sh"
   : >"$repo/bin/unmapped-source.sh"
+  # A shared top-level test fixture read by two suites in different families,
+  # beside a tests/ file nothing reads at all.
+  : >"$repo/tests/shared-probe-fixture.sh"
+  : >"$repo/tests/unread-thing.sh"
+  printf '# shared-probe-fixture.sh\n' >>"$repo/tests/fm-pr-merge.test.sh"
+  printf '# shared-probe-fixture.sh\n' >>"$repo/tests/fm-secondmate-safety.test.sh"
+  # A nested fixture whose consuming suite names only the fixture directory,
+  # the shape the tests/fixtures/<dir>/ arm is keyed for.
+  mkdir -p "$repo/tests/fixtures/demo"
+  : >"$repo/tests/fixtures/demo/demo-fixture.sh"
+  printf '# tests/fixtures/demo\n' >>"$repo/tests/fm-backend-orca.test.sh"
+  # A shared helper with no curated family of its own, named by exactly ONE
+  # script of the expensive real-Herdr family and consumed by one curated
+  # watcher script. This is the shape that made a one-line helper change select
+  # every real-Herdr E2E.
+  : >"$repo/bin/shared-probe-lib.sh"
+  printf '# shared-probe-lib.sh\n' >>"$repo/tests/fm-backend-herdr-smoke.test.sh"
+  # shellcheck disable=SC2016  # literal fixture text: the reference must reach
+  # the file verbatim so the changed-file scan can find it, not expand here.
+  printf '. "$ROOT/bin/shared-probe-lib.sh"\n' >"$repo/bin/fm-watch-probe.sh"
   printf '# .claude/settings.json\n# .pi/extensions/fm-primary-turnend-guard.ts\n' \
     >>"$repo/tests/fm-cd-pretool-check.test.sh"
   printf '# .pi/extensions/fm-primary-pi-watch.ts\n' >>"$repo/tests/fm-pi-watch-extension.test.sh"
-  mkdir -p "$repo/.agents/skills/example" "$repo/.claude" "$repo/.pi/extensions" "$repo/src"
+  mkdir -p \
+    "$repo/.agents/skills/example" \
+    "$repo/.agents/skills/harness-adapters/references/common" \
+    "$repo/.claude" "$repo/.pi/extensions" "$repo/docs" "$repo/src"
   : >"$repo/.agents/skills/example/SKILL.md"
+  : >"$repo/.agents/skills/harness-adapters/SKILL.md"
+  : >"$repo/.agents/skills/harness-adapters/references/common/dispatch.md"
   : >"$repo/.claude/settings.json"
   : >"$repo/.pi/extensions/fm-primary-pi-watch.ts"
   : >"$repo/.pi/extensions/fm-primary-turnend-guard.ts"
+  mkdir -p "$repo/.pi/extensions/lib"
+  : >"$repo/.pi/extensions/lib/fm-operational-input.ts"
+  : >"$repo/docs/fm-test-isolation-proof.md"
+  : >"$repo/CONTRIBUTING.md"
   : >"$repo/src/unmapped.ts"
   git -C "$repo" init -q
   git -C "$repo" add .
@@ -413,7 +458,7 @@ test_portable_shard_union_and_coverage_guard() {
   cp "$SUPERVISOR" "$tmp/repo/bin/fm-test-supervisor.py"
   cp "$DEADLINES_LIB" "$tmp/repo/bin/fm-ci-deadlines.sh"
   chmod +x "$tmp/repo/bin/fm-test-supervisor.py"
-  cp "$ROOT"/tests/*.test.sh "$tmp/repo/tests/"
+  cp "$ROOT"/tests/*.test.sh "$ROOT/tests/fm-test-ci-timings.tsv" "$tmp/repo/tests/"
   cat >"$tmp/repo/tests/fm-new-required.test.sh" <<'SH'
 #!/usr/bin/env bash
 exit 0
@@ -437,7 +482,7 @@ SH
     || fail "lanes must not duplicate scripts"
   # LPT order: first script of shard 1 is the longest proven script.
   first=$(printf '%s\n' "$s1" | head -n 1)
-  [ "$first" = "tests/fm-x-mode.test.sh" ] \
+  [ "$first" = "$("$RUNNER" --list-scheduled --proven-isolated | head -n 1)" ] \
     || fail "shard 1 must start with the longest proven script, got $first"
   pass "portable shard union, disjointness, and coverage guard hold"
 }
@@ -641,13 +686,13 @@ test_jobs_requires_proven_isolated() {
   rc=$?
   set -e
   [ "$rc" -eq 2 ] || fail "--jobs with portable-serial must refuse (exit 2), got $rc"
-  grep -Fq 'not in the proven-isolated set' "$tmp/err" \
+  grep -Fq 'portable serial lanes stay serial' "$tmp/err" \
     || fail "--jobs refusal message missing: $(cat "$tmp/err")"
   set +e
-  "$RUNNER" --jobs 2 tests/fm-watcher-lock.test.sh >"$tmp/out2" 2>"$tmp/err2"
+  "$RUNNER" --jobs 2 tests/fm-afk-inject-e2e.test.sh >"$tmp/out2" 2>"$tmp/err2"
   rc=$?
   set -e
-  [ "$rc" -eq 2 ] || fail "--jobs on watcher-lock must refuse, got $rc"
+  [ "$rc" -eq 2 ] || fail "--jobs on a family with no recorded proof must refuse, got $rc"
   # Sharding across runners never relaxes the serial rule inside one shard.
   shard_lane=$("$RUNNER" --list-lanes | grep -m1 '^portable-serial-[0-9]*of[0-9]*$')
   set +e
@@ -655,7 +700,7 @@ test_jobs_requires_proven_isolated() {
   rc=$?
   set -e
   [ "$rc" -eq 2 ] || fail "--jobs with a portable serial shard must refuse, got $rc"
-  grep -Fq 'not in the proven-isolated set' "$tmp/err3" \
+  grep -Fq 'portable serial lanes stay serial' "$tmp/err3" \
     || fail "shard --jobs refusal message missing: $(cat "$tmp/err3")"
   rm -rf "$tmp"
   pass "--jobs refuses non-proven / stateful selections"
@@ -1260,6 +1305,14 @@ done
 # be present so the child can still find its tools.
 [ "${FM_TEST_ENV_ALLOWED_PROBE-}" = "carried" ] || exit 11
 [ -n "${PATH-}" ] || exit 12
+# Fixture Git isolation: the system layer is off, the global layer is the
+# child's own private file, and an inherited repository location never leaks.
+[ "${GIT_CONFIG_NOSYSTEM-}" = 1 ] || exit 17
+case "${GIT_CONFIG_GLOBAL-}" in "$HOME"/*) ;; *) exit 18 ;; esac
+for key in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM; do
+  eval "value=\${$key-}"
+  [ -z "$value" ] || exit 19
+done
 # Installer scratch must follow the leased-writable temp, and the executor's
 # private HOME must leave room for a 39-character Herdr session name on Darwin
 # (sun_path includes a trailing NUL, so a 104-byte pathname is already too long).
@@ -1291,6 +1344,9 @@ SH
     CMUX_SURFACE_ID=poison CMUX_SOCKET_PATH=poison CMUX_TAB_ID=poison \
     CMUX_PANEL_ID=poison __CFBundleIdentifier=com.cmuxterm.app \
     NOT_ALLOWLISTED_AMBIENT=poison AMBIENT_API_TOKEN=poison FM_TEST_ENV_TOKEN_PROBE=poison \
+    GIT_DIR=/nonexistent/poison.git GIT_WORK_TREE=/nonexistent GIT_INDEX_FILE=/nonexistent/index \
+    GIT_COMMON_DIR=/nonexistent GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=poison.key GIT_CONFIG_VALUE_0=x \
+    GIT_CONFIG_SYSTEM=/nonexistent/system GIT_CONFIG_GLOBAL=/nonexistent/global \
     FM_TEST_ENV_ALLOWED_PROBE=carried \
     FM_TEST_ENV_EVIDENCE="$evidence" FM_TEST_ENV_FAKEBIN="$fakebin" \
     "$runner" --json "$tmp/artifact.json" --portable > "$tmp/out" 2> "$tmp/err" \
@@ -1310,6 +1366,7 @@ test_duration_budget_warns_and_ci_enforces() {
   cp "$RUNNER" "$repo/bin/fm-test-run.sh"
   cp "$SUPERVISOR" "$repo/bin/fm-test-supervisor.py"
   cp "$DEADLINES_LIB" "$repo/bin/fm-ci-deadlines.sh"
+  cp "$ROOT/tests/fm-test-ci-timings.tsv" "$repo/tests/"
   runner="$repo/bin/fm-test-run.sh"
   chmod +x "$runner" "$repo/bin/fm-test-supervisor.py"
   cat >"$repo/tests/fm-backend-herdr.test.sh" <<'SH'
@@ -1871,6 +1928,8 @@ test_required_public_runner_leased_uid() {
   # traversable, while its checkout scripts begin runner-readable only and prove
   # the executor's leased-identity read grant. Five attempts under a bounded
   # window also prove the lane reserves launches without double-counting them.
+  # The window is sized for a serial lane, so --jobs 1 keeps it independent of
+  # the runner's automatic concurrency for an explicit script list.
   if [ "$(id -u)" -ne 0 ] && ! sudo -n true >/dev/null 2>&1; then
     printf 'skip: privileged executor unavailable; no required public-runner claim\n'
     return 0
@@ -1903,7 +1962,11 @@ test_required_public_runner_leased_uid() {
   ln -s "$tmp/runner-secret" "$tmp/repo/external-secret"
   fixture_runner="$tmp/repo/bin/fm-test-run.sh"
   mkdir -p "$tmp/repo/tests"
+  # The required executor sizes its window from measured baselines in the
+  # runner's committed timings table, so the fixture root owns its own table.
+  : >"$tmp/repo/tests/fm-test-ci-timings.tsv"
   for name in fm-classify-decision-key fm-brief fm-composer-lib fm-supervision-instructions fm-transition-lib; do
+    printf 'tests/%s.test.sh\t1000\n' "$name" >>"$tmp/repo/tests/fm-test-ci-timings.tsv"
     cat >"$tmp/repo/tests/$name.test.sh" <<'SH'
 #!/usr/bin/env bash
 . "$PWD/support.sh"
@@ -1927,7 +1990,7 @@ SH
     FM_TEST_TERMINAL_DEADLINE_EPOCH="$((t0 + 100))" \
     FM_TEST_CLEANUP_DEADLINE_EPOCH="$((t0 + 130))" \
     FM_TEST_CEILING_DEADLINE_EPOCH="$((t0 + 160))" \
-    "$fixture_runner" --json "$artifact" \
+    "$fixture_runner" --jobs 1 --json "$artifact" \
     tests/fm-classify-decision-key.test.sh tests/fm-brief.test.sh \
     tests/fm-composer-lib.test.sh tests/fm-supervision-instructions.test.sh \
     tests/fm-transition-lib.test.sh >"$tmp/out" 2>"$tmp/err"
@@ -1953,6 +2016,1254 @@ PY
   remove_privileged_fixture_tree "$tmp"
   pass "required public-runner path runs a test as a leased high UID with passed terminal"
 }
+
+# Selection, placement, and packing contracts adopted from upstream; the
+# credential-domain executor owns execution, so upstream's in-runner
+# scheduler, per-script timeout, and gate-reason tests do not apply here.
+
+# Build a repository with a primary checkout and one linked worktree, each
+# holding a runnable copy of the runner and a probe suite that records the fact
+# that it ran. Untracked copies are enough: the runner resolves its root from
+# its own path, and the probe is named explicitly.
+init_primary_and_linked_worktree() {
+  local repo=$1 linked=$2 tree
+  fm_git_init_commit "$repo"
+  git -C "$repo" worktree add --quiet -b linked-probe "$linked"
+  for tree in "$repo" "$linked"; do
+    mkdir -p "$tree/bin" "$tree/tests"
+    cp "$RUNNER" "$tree/bin/fm-test-run.sh"
+    cp "$ROOT/tests/git-config-helpers.sh" "$tree/tests/"
+    cp "$SUPERVISOR" "$tree/bin/fm-test-supervisor.py"
+    cp "$DEADLINES_LIB" "$tree/bin/fm-ci-deadlines.sh"
+    chmod +x "$tree/bin/fm-test-run.sh" "$tree/bin/fm-test-supervisor.py"
+    cat >"$tree/tests/probe.test.sh" <<PROBE
+#!/usr/bin/env bash
+echo "ok - probe suite"
+: >"$tree/ran"
+PROBE
+    chmod +x "$tree/tests/probe.test.sh"
+  done
+}
+
+write_fixture_timings() {  # <repo> <triage-ms> [second-script] [second-ms]
+  local repo=$1 triage_ms=$2 second=${3:-} second_ms=${4:-1}
+  local script
+  {
+    printf 'path\tduration_ms\n'
+    while IFS= read -r script; do
+      if [ "$script" = "tests/fm-watch-triage.test.sh" ]; then
+        printf '%s\t%s\n' "$script" "$triage_ms"
+      elif [ -n "$second" ] && [ "$script" = "$second" ]; then
+        printf '%s\t%s\n' "$script" "$second_ms"
+      else
+        printf '%s\t1\n' "$script"
+      fi
+    done < <("$RUNNER" --list --all)
+  } >"$repo/tests/fm-test-ci-timings.tsv"
+}
+
+# A task worker's isolated placement is checked once, when the task starts.
+# Nothing re-checks it, so a worker that later changes directory into the
+# repository's primary checkout would run this branch-switching suite in the one
+# checkout every linked worktree resolves against. The runner refuses that.
+test_task_marker_refuses_the_primary_checkout() {
+  local tmp repo linked out rc
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-primary.XXXXXX")
+  repo="$tmp/repo"
+  linked="$tmp/linked"
+  init_primary_and_linked_worktree "$repo" "$linked"
+
+  # Marker set, primary checkout: refuse, name the primary, and run nothing.
+  out=$(FM_TASK_ID=probe-task "$repo/bin/fm-test-run.sh" tests/probe.test.sh 2>&1) && rc=0 || rc=$?
+  [ "$rc" -ne 0 ] || { rm -rf "$tmp"; fail "the runner must refuse the primary checkout under a task marker"; }
+  assert_contains "$out" "primary checkout" "refusal did not name the primary checkout"
+  assert_contains "$out" "FM_TASK_ID=probe-task" "refusal did not name the task marker"
+  assert_contains "$out" "task worktree" "refusal did not point at the task worktree"
+  assert_not_contains "$out" "FM_TEST_BEGIN" "the refusal must happen before any suite runs"
+  assert_absent "$repo/ran" "the refused run still executed a suite"
+
+  # Marker set, linked worktree: the assigned placement, so the suite runs.
+  FM_TASK_ID=probe-task "$linked/bin/fm-test-run.sh" tests/probe.test.sh >/dev/null 2>&1 \
+    || { rm -rf "$tmp"; fail "the runner must still run in a linked task worktree"; }
+  assert_present "$linked/ran" "the linked-worktree run did not execute its suite"
+
+  # No marker: a person in their own checkout is unaffected.
+  "$repo/bin/fm-test-run.sh" tests/probe.test.sh >/dev/null 2>&1 \
+    || { rm -rf "$tmp"; fail "an unmarked run in the primary checkout must be unchanged"; }
+  assert_present "$repo/ran" "the unmarked run did not execute its suite"
+
+  # Inspection executes nothing, so it stays available even in the primary.
+  rm -f "$repo/ran"
+  out=$(FM_TASK_ID=probe-task "$repo/bin/fm-test-run.sh" --list tests/probe.test.sh 2>&1) \
+    || { rm -rf "$tmp"; fail "--list must remain available under a task marker"; }
+  [ "$out" = "tests/probe.test.sh" ] \
+    || { rm -rf "$tmp"; fail "--list under a task marker printed: $out"; }
+  assert_absent "$repo/ran" "--list must not execute a suite"
+
+  rm -rf "$tmp"
+  pass "a task marker refuses execution in the primary checkout and leaves worktrees and inspection alone"
+}
+
+test_changed_runner_surfaces_select_their_family() {
+  local tmp repo listed
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-owner-scope.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+
+  # A change to the runner selects the WHOLE pure-contract-unit family, not
+  # just its own contract test. The runner executes every script in that
+  # family, so its own test passing proves its logic is right, not that the
+  # suite it drives still runs. Narrowing this to the contract owners would
+  # also make any wall-clock claim about the changed suite trivially true by
+  # not running the work.
+  printf '\n' >>"$repo/bin/fm-test-run.sh"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD | LC_ALL=C sort)
+  case "$listed" in
+    *tests/fm-test-run.test.sh*) ;;
+    *) fail "runner change did not select its own contract test: $listed" ;;
+  esac
+  case "$listed" in
+    *tests/fm-brief.test.sh*) ;;
+    *) fail "runner change did not select its pure-contract-unit family: $listed" ;;
+  esac
+  case "$listed" in
+    *tests/fm-ask-user-authority.test.sh*) ;;
+    *) fail "runner change did not select its pure-contract-unit family: $listed" ;;
+  esac
+  # The suite that proves the runner's per-suite fixture Git isolation lives in
+  # the standalone family, which pure-contract-unit never reaches.
+  case "$listed" in
+    *tests/fm-test-fixtures.test.sh*) ;;
+    *) fail "runner change did not select its fixture-isolation regression: $listed" ;;
+  esac
+  git -C "$repo" add bin/fm-test-run.sh
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm runner-change
+
+  # The same holds for the surfaces that document that contract.
+  printf '\n' >>"$repo/docs/fm-test-isolation-proof.md"
+  printf '\n' >>"$repo/CONTRIBUTING.md"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD | LC_ALL=C sort)
+  case "$listed" in
+    *tests/fm-documentation-audiences.test.sh*) ;;
+    *) fail "documentation surface change did not select audience coverage: $listed" ;;
+  esac
+  case "$listed" in
+    *tests/fm-brief.test.sh*) ;;
+    *) fail "documentation surface change did not select its curated family: $listed" ;;
+  esac
+
+  rm -rf "$tmp"
+  pass "runner and its documentation surfaces select their curated family, not just their contract owners"
+}
+
+test_shell_line_ending_policy_selects_runner_contract() {
+  local tmp repo listed
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-attributes.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  printf '*.sh text eol=lf\n' >"$repo/.gitattributes"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+  assert_contains "$listed" "tests/fm-test-run.test.sh" \
+    "shell line-ending policy selects the runner contract"
+  rm -rf "$tmp"
+  pass "shell line-ending policy selects runner coverage"
+}
+
+test_changed_remote_inheritance_selects_generation_contract() {
+  local tmp repo listed source
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-inheritance.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  printf '#!/usr/bin/env bash\n' >"$repo/tests/fm-remote-inherit-generation.test.sh"
+  chmod +x "$repo/tests/fm-remote-inherit-generation.test.sh"
+  for source in fm-remote-inherit-push.sh fm-remote-inherit.sh fm-secondmate-nudge-lib.sh; do
+    : >"$repo/bin/$source"
+  done
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm inheritance-fixture
+  for source in fm-remote-inherit-push.sh fm-remote-inherit.sh fm-secondmate-nudge-lib.sh; do
+    printf '\n' >>"$repo/bin/$source"
+    listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+    assert_contains "$listed" "tests/fm-remote-inherit-generation.test.sh" \
+      "$source change must select the generation regression"
+    assert_contains "$listed" "tests/fm-secondmate-safety.test.sh" \
+      "$source change must retain secondmate coverage"
+    assert_not_contains "$listed" "tests/fm-ask-user-authority.test.sh" \
+      "$source change must not select the whole pure-contract-unit family"
+    git -C "$repo" checkout -q -- "bin/$source"
+  done
+  rm -rf "$tmp"
+  pass "changed inheritance sender, receiver and counter select the focused generation contract"
+}
+
+# A direct test reference is per-script evidence. Widening it to the referencing
+# test's whole family is what turned a one-line change to a shared helper into
+# every real-Herdr E2E, including scripts with no dependency on it at all.
+# Consumer bin/ scripts must still resolve through the curated map, so recorded
+# family-level coupling is not lost along the way.
+test_changed_bin_reference_selects_per_script_not_per_family() {
+  local tmp repo listed
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-changed-scope.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+
+  printf '\n' >>"$repo/bin/shared-probe-lib.sh"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+
+  assert_contains "$listed" "tests/fm-backend-herdr-smoke.test.sh" \
+    "the one gated script that names the helper must still be selected"
+  case "$listed" in
+    *tests/fm-control-herdr-smoke.test.sh*)
+      fail "a single gated script's reference dragged in its whole family: $listed"
+      ;;
+  esac
+  # The curated consumer keeps its family-level coupling.
+  assert_contains "$listed" "tests/fm-daemon.test.sh" \
+    "a curated consumer of the helper must still select its whole family"
+  assert_contains "$listed" "tests/fm-pi-watch-extension.test.sh" \
+    "a curated consumer of the helper must still select its whole family"
+
+  rm -rf "$tmp"
+  pass "a bin reference selects the referencing scripts, and consumers still select their curated families"
+}
+
+test_live_guards_expect_a_capability_skip_class() {
+  local tmp out
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-liveclass.XXXXXX")
+  out="$tmp/out.txt"
+  # FM_LIVE=0 makes every live guard refuse without touching a harness, so this
+  # exercises the real family through the real runner in bounded time.
+  FM_LIVE=0 "$RUNNER" --json "$tmp/timing.json" \
+    tests/fm-composer-matrix-live-e2e.test.sh >"$out" 2>"$tmp/err.txt" \
+    || fail "a disabled live guard must not fail the runner: $(cat "$tmp/err.txt")"
+  grep -q 'expected_gate_skip=live-capability' "$out" \
+    || fail "the live-harness family must expect a capability skip: $(grep FM_TEST_BEGIN "$out")"
+  python3 -c '
+import json, sys
+doc = json.load(open(sys.argv[1]))
+record = doc["scripts"][0]
+assert record["expected_gate_skip"] == "live-capability", record
+assert record["gate_skip"] is True, record
+' "$tmp/timing.json" || { rm -rf "$tmp"; fail "the live guard record is wrong"; }
+  rm -rf "$tmp"
+  pass "live guards are recorded as a capability class, not a bare env opt-in"
+}
+
+test_tern_family_selection() {
+  local listed families
+  families=$("$RUNNER" --list-families)
+  printf '%s\n' "$families" | grep -qx tern || fail "--list-families must name the tern family"
+  listed=$("$RUNNER" --list --family tern)
+  assert_contains "$listed" "tests/fm-backend-tern.test.sh" "family tern must select the fake-CLI suite"
+  assert_contains "$listed" "tests/fm-backend-tern-smoke.test.sh" "family tern must select the real-binary smoke test"
+  assert_not_contains "$listed" "tests/tern-test-safety.sh" "the safety helper is a shared library, not a runnable suite"
+  assert_not_contains "$listed" "tests/fm-backend-cmux.test.sh" "family tern must not absorb the cmux suite"
+  # The scripts are real members of the portable lanes, so the coverage guard
+  # (every tests/*.test.sh belongs to exactly one lane) sees them.
+  "$RUNNER" --list-lanes >/dev/null || fail "--list-lanes failed with the tern scripts present"
+  pass "fm-test-run: family tern selects the tern suite and smoke test, and the lane coverage guard accepts them"
+}
+
+test_list_scheduled_proven_isolated_uses_serial_weights() {
+  local tmp
+  tmp=$(fm_test_tmproot fm-test-run-proven-schedule)
+  "$RUNNER" --list --proven-isolated >"$tmp/members" \
+    || fail "--list --proven-isolated failed"
+  awk -F '\t' '
+    NR == FNR {
+      if (NF >= 2 && $1 !~ /^#/ && $1 != "path" && $2 ~ /^[0-9]+$/) hint[$1] = $2 + 0
+      next
+    }
+    NF { print hint[$1] + 0 "\t" $1 }
+  ' "$ROOT/tests/fm-test-ci-timings.tsv" "$tmp/members" \
+    | LC_ALL=C sort -t "$(printf '\t')" -k1,1nr -k2,2 \
+    | awk -F '\t' '{ print $2 }' >"$tmp/expected"
+  "$RUNNER" --list-scheduled --proven-isolated >"$tmp/actual" \
+    || fail "--list-scheduled --proven-isolated failed"
+  cmp -s "$tmp/expected" "$tmp/actual" \
+    || fail "proven-isolated scheduling must use committed duration weights, longest first"
+  pass "proven-isolated scheduling uses committed CI duration weights"
+}
+
+test_list_scheduled_non_lane_selections_use_serial_weights() {
+  local tmp repo script selection
+  local -a scripts=(
+    tests/fm-operational-input.test.sh
+    tests/fm-lint.test.sh
+    tests/fm-muse-harness.test.sh
+    tests/fm-captain-hold-lifecycle.test.sh
+    tests/fm-kimi-harness.test.sh
+    tests/fm-brief.test.sh
+  )
+  tmp=$(fm_test_tmproot fm-test-run-non-lane-schedule)
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  mkdir -p "$repo/tests"
+  cp "$ROOT/tests/fm-test-ci-timings.tsv" "$repo/tests/fm-test-ci-timings.tsv"
+  for script in "${scripts[@]}"; do
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/$script"
+    chmod +x "$repo/$script"
+  done
+  git -C "$repo" init -q
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm baseline
+  for script in "${scripts[@]}"; do
+    printf '\n' >>"$repo/$script"
+  done
+  printf '%s\n' \
+    tests/fm-lint.test.sh \
+    tests/fm-captain-hold-lifecycle.test.sh \
+    tests/fm-kimi-harness.test.sh \
+    tests/fm-muse-harness.test.sh \
+    tests/fm-brief.test.sh \
+    tests/fm-operational-input.test.sh >"$tmp/expected"
+  for selection in family all changed scripts; do
+    case "$selection" in
+      family) set -- --family pure-contract-unit ;;
+      all) set -- --all ;;
+      changed) set -- --changed --base HEAD ;;
+      scripts) set -- "${scripts[@]}" ;;
+    esac
+    "$repo/bin/fm-test-run.sh" --list-scheduled "$@" >"$tmp/actual" \
+      || fail "--list-scheduled $selection failed"
+    cmp -s "$tmp/expected" "$tmp/actual" \
+      || fail "$selection scheduling must use serial hints and path-ordered default ties"
+  done
+  pass "family, all, changed, and script selections ignore parallel hints"
+}
+
+# The two parallel lanes are only "duration-balanced" while every member has a
+# measured hint and the packing over those hints stays even. Both halves went
+# unchecked until one lane grew past its CI job cap and was cancelled on every
+# run, so assert them through the guard's own reported numbers.
+test_portable_parallel_lanes_stay_duration_balanced() {
+  local out max imbalance unhinted
+  out=$("$RUNNER" --check-coverage)
+  unhinted=$(printf '%s\n' "$out" | sed -n 's/.*parallel_unhinted=\([0-9]*\).*/\1/p')
+  max=$(printf '%s\n' "$out" | sed -n 's/.*parallel_max_ms=\([0-9]*\).*/\1/p')
+  imbalance=$(printf '%s\n' "$out" | sed -n 's/.*parallel_imbalance_ms=\([0-9]*\).*/\1/p')
+  [ -n "$unhinted" ] && [ -n "$max" ] && [ -n "$imbalance" ] \
+    || fail "coverage guard must report parallel_unhinted, parallel_max_ms, parallel_imbalance_ms: $out"
+  [ "$unhinted" = "0" ] \
+    || fail "$unhinted proven-isolated scripts have no measured parallel hint, so the lanes are packed on a guess"
+  [ "$max" -gt 0 ] || fail "parallel_max_ms must be a positive packed duration, got $max"
+  # 5% of the worst lane: wide enough that one script's growth does not trip it,
+  # narrow enough that a lopsided partition cannot call itself balanced.
+  [ "$((imbalance * 20))" -le "$max" ] \
+    || fail "parallel lanes differ by ${imbalance}ms against a ${max}ms worst lane, more than 5%"
+  pass "portable parallel lanes are fully hinted and packed within 5% of each other"
+}
+
+test_portable_serial_packing_budget_boundary() {
+  local tmp repo out rc
+  tmp=$(fm_test_tmproot fm-test-run-packing-boundary)
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/tests"
+  # Preserve the real inventory and packing policy without executing suites.
+  # Give every inventory member a fixture hint so an unmeasured real script
+  # cannot take the default weight and join the at-budget shard.
+  while IFS= read -r script; do
+    printf '#!/usr/bin/env bash\nexit 0\n' >"$repo/$script"
+  done < <("$RUNNER" --list --all)
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$DEADLINES_LIB" "$repo/bin/fm-ci-deadlines.sh"
+
+  write_fixture_timings "$repo" 900000
+  out=$(bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1) && rc=0 || rc=$?
+  expect_code 0 "$rc" "packing exactly at the budget must be accepted"
+  assert_contains "$out" "FM_TEST_COVERAGE ok" "boundary coverage did not pass"
+  assert_contains "$out" "serial_max_ms=900000" "fixture did not pack exactly at the budget"
+  assert_contains "$out" "serial_budget_ms=900000" "fixture changed the packing budget"
+
+  write_fixture_timings "$repo" 900001
+  out=$(bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1) && rc=0 || rc=$?
+  expect_code 0 "$rc" "an indivisible suite one millisecond above the budget must occupy its own shard"
+  assert_contains "$out" "FM_TEST_COVERAGE ok" "singleton overflow coverage did not pass"
+  assert_contains "$out" "serial_max_ms=900001" "singleton overflow did not keep the script's own hint"
+
+  python3 - "$repo/bin/fm-test-run.sh" <<'PY' || fail "could not pin the fixture to one serial shard"
+from pathlib import Path
+import re, sys
+runner = Path(sys.argv[1])
+text = runner.read_text()
+new, n = re.subn(
+    r"^PORTABLE_SERIAL_SHARDS=[0-9]+$",
+    "PORTABLE_SERIAL_SHARDS=1",
+    text,
+    count=1,
+    flags=re.M,
+)
+if n != 1:
+    sys.exit("serial shard count not found")
+runner.write_text(new)
+PY
+  write_fixture_timings "$repo" 450001 tests/fm-watch-triage-pause.test.sh 450001
+  out=$(bash "$repo/bin/fm-test-run.sh" --check-coverage 2>&1) && rc=0 || rc=$?
+  expect_code 1 "$rc" "a multi-script shard above the budget must be refused"
+  assert_contains "$out" "packs above the 900000ms target with more than one script" \
+    "over-budget refusal did not explain the modeled excess"
+  assert_not_contains "$out" "FM_TEST_COVERAGE ok" "over-budget packing reported success"
+  pass "serial packing accepts the exact budget, keeps an indivisible overflow, and refuses a multi-script overflow"
+}
+
+test_changed_shared_fixture_selects_its_readers() {
+  local tmp repo listed rc
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-fixture.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+
+  printf '\n' >>"$repo/tests/shared-probe-fixture.sh"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+  assert_contains "$listed" "tests/fm-pr-merge.test.sh" \
+    "shared test fixture selects its pr-forge reader"
+  assert_contains "$listed" "tests/fm-secondmate-safety.test.sh" \
+    "shared test fixture selects its secondmate reader"
+  case "$listed" in
+    *fm-backend-orca.test.sh*)
+      fail "shared test fixture selection widened past its readers: $listed" ;;
+  esac
+  git -C "$repo" add tests/shared-probe-fixture.sh
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm fixture-change
+
+  printf '\n' >>"$repo/tests/unread-thing.sh"
+  set +e
+  (cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD) >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 2 ] || fail "an unread tests/ path must still fail with exit 2, got $rc"
+  grep -Fq 'no changed-test mapping for source path: tests/unread-thing.sh' "$tmp/err" \
+    || fail "the refusal did not name the unread tests/ path: $(cat "$tmp/err")"
+  git -C "$repo" checkout -q -- tests/unread-thing.sh
+
+  # A nested tests/fixtures/<dir>/<name>-fixture.sh still reaches the
+  # directory-scan arm rather than the top-level fixture arm's basename scan.
+  printf '\n' >>"$repo/tests/fixtures/demo/demo-fixture.sh"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+  assert_contains "$listed" "tests/fm-backend-orca.test.sh" \
+    "a nested fixture selects the suite that reads its directory"
+
+  rm -rf "$tmp"
+  pass "a changed shared test fixture selects its readers while an unread tests/ path still refuses"
+}
+
+# Suites outside backend-dispatch source the T3 fake and the T3 adapter, so a
+# change to either selects the suites that read them as well.
+test_changed_t3_sources_select_their_readers() {
+  local tmp repo listed
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-t3.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  mkdir -p "$repo/bin/backends"
+  : >"$repo/bin/backends/t3code.sh"
+  : >"$repo/tests/t3-fake-lib.sh"
+  printf '#!/usr/bin/env bash\n# tests/lib.sh\n. tests/t3-fake-lib.sh\n' >"$repo/tests/fm-secondmate-restart.test.sh"
+  chmod +x "$repo/tests/fm-secondmate-restart.test.sh"
+  printf '# bin/backends/t3code.sh\n' >>"$repo/bin/fm-supervisor-target-lib.sh"
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm t3
+
+  printf '\n' >>"$repo/tests/t3-fake-lib.sh"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+  assert_contains "$listed" "tests/fm-secondmate-restart.test.sh" \
+    "a changed T3 fake selects the suite that sources it"
+  git -C "$repo" checkout -q -- tests/t3-fake-lib.sh
+
+  printf '\n' >>"$repo/bin/backends/t3code.sh"
+  listed=$(cd "$repo" && bin/fm-test-run.sh --list --changed --base HEAD)
+  assert_contains "$listed" "tests/fm-backend.test.sh" \
+    "a changed T3 adapter still selects backend-dispatch"
+  assert_contains "$listed" "tests/fm-daemon.test.sh" \
+    "a changed T3 adapter selects the curated family of a script that consumes it"
+
+  rm -rf "$tmp"
+  pass "a changed T3 fake or adapter selects the suites that read it beyond backend-dispatch"
+}
+
+test_max_wall_ms_is_a_result_not_advice() {
+  local tmp repo runner fast rc summary_duration budget_duration
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-budget.XXXXXX")
+  repo="$tmp/repo"
+  runner="$repo/bin/fm-test-run.sh"
+  fast=tests/fm-budget-fixture.test.sh
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$runner"
+  cp "$SUPERVISOR" "$repo/bin/fm-test-supervisor.py"
+  cp "$DEADLINES_LIB" "$repo/bin/fm-ci-deadlines.sh"
+  chmod +x "$repo/bin/fm-test-supervisor.py"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  cat >"$repo/$fast" <<'SH'
+#!/usr/bin/env bash
+sleep 1
+echo "ok - budget fixture"
+SH
+  chmod +x "$runner" "$repo/$fast"
+
+  # Comfortably inside budget: the run passes and states the budget it met.
+  set +e
+  "$runner" --max-wall-ms 60000 "$fast" >"$tmp/under" 2>"$tmp/under.err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 0 ] || fail "a run inside its budget must pass, got $rc: $(cat "$tmp/under.err")"
+  grep -Eq '^FM_TEST_BUDGET max_wall_ms=60000 duration_ms=[0-9]+$' "$tmp/under" \
+    || fail "an inside-budget run did not report the budget: $(cat "$tmp/under")"
+
+  # Same green script, budget it cannot meet: the run must FAIL.
+  set +e
+  "$runner" --max-wall-ms 500 "$fast" >"$tmp/over" 2>"$tmp/over.err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 1 ] || fail "an over-budget run must fail through the result path, got $rc"
+  grep -Eq '^FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=[0-9]+$' "$tmp/over" \
+    || fail "an over-budget run omitted its summary: $(cat "$tmp/over")"
+  grep -Eq '^FM_TEST_SUMMARY_FAMILY .+$' "$tmp/over" \
+    || fail "an over-budget run omitted its family summary: $(cat "$tmp/over")"
+  grep -Eq '^FM_TEST_SLOWEST rank=1 .+$' "$tmp/over" \
+    || fail "an over-budget run omitted its slowest result: $(cat "$tmp/over")"
+  grep -Eq '^FM_TEST_BUDGET max_wall_ms=500 duration_ms=[0-9]+$' "$tmp/over" \
+    || fail "an over-budget run omitted its budget result: $(cat "$tmp/over")"
+  summary_duration=$(awk '/^FM_TEST_SUMMARY / { for (i=1;i<=NF;i++) if ($i ~ /^duration_ms=/) { sub(/^duration_ms=/, "", $i); print $i } }' "$tmp/over")
+  budget_duration=$(awk '/^FM_TEST_BUDGET / { for (i=1;i<=NF;i++) if ($i ~ /^duration_ms=/) { sub(/^duration_ms=/, "", $i); print $i } }' "$tmp/over")
+  # The executor's summary measures the suite; the budget measures the whole
+  # invocation around it, so it can never be the smaller of the two.
+  [ -n "$summary_duration" ] && [ "$budget_duration" -ge "$summary_duration" ] \
+    || fail "budget verdict measured less than the suite summary: $(cat "$tmp/over")"
+
+  # A malformed budget is refused rather than silently ignored.
+  set +e
+  "$runner" --max-wall-ms 0 "$fast" >"$tmp/bad" 2>"$tmp/bad.err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 2 ] || fail "--max-wall-ms 0 must be refused (exit 2), got $rc"
+  set +e
+  "$runner" --max-wall-ms nope "$fast" >"$tmp/bad2" 2>"$tmp/bad2.err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 2 ] || fail "--max-wall-ms with a non-number must be refused (exit 2), got $rc"
+
+  rm -rf "$tmp"
+  pass "--max-wall-ms fails an over-budget run and refuses a malformed budget"
+}
+
+# Deadline feasibility: every CI lane's budgeted schedule must fit the job
+# ceiling tier it runs under, and a test whose budget cannot fit is refused by
+# the coverage guard rather than discovered as a red CI timeout.
+test_coverage_guard_proves_lane_deadlines() {
+  local out tmp rc lane
+  out=$("$RUNNER" --check-coverage) || fail "coverage guard failed: $out"
+  for lane in portable-parallel-1 portable-parallel-2 portable-serial-1of19 real-herdr-gated-2of2 hc; do
+    printf '%s\n' "$out" | grep -Eq "^FM_TEST_DEADLINE lane=$lane ceiling_secs=[0-9]+ need_secs=[0-9]+ margin_secs=[0-9]+\$" \
+      || fail "coverage guard did not prove the $lane deadline: $out"
+  done
+  [ "$("$RUNNER" --lane-ceiling-secs portable-serial-3of19)" = 2700 ] || fail "serial lanes must use the heavy tier"
+  [ "$("$RUNNER" --lane-ceiling-secs real-herdr-gated-1of2)" = 1800 ] || fail "Herdr lanes must use the normal tier"
+  [ "$("$RUNNER" --lane-ceiling-secs hc)" = 1800 ] || fail "the herdr-core lane must use the normal tier"
+  if "$RUNNER" --lane-ceiling-secs not-a-lane >/dev/null 2>&1; then
+    fail "an unknown lane must have no ceiling tier"
+  fi
+
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-deadline.XXXXXX")
+  mkdir -p "$tmp/repo/bin" "$tmp/repo/tests"
+  cp "$RUNNER" "$tmp/repo/bin/fm-test-run.sh"
+  cp "$DEADLINES_LIB" "$tmp/repo/bin/fm-ci-deadlines.sh"
+  cp "$ROOT"/tests/*.test.sh "$tmp/repo/tests/"
+  # One serial suite measured at 40 minutes cannot fit any tier once its 2x
+  # budget is reserved, even alone in its shard.
+  awk -F '\t' 'BEGIN { OFS = "\t" } $1 == "tests/fm-watch-arm.test.sh" { $2 = 2400000 } { print }' \
+    "$ROOT/tests/fm-test-ci-timings.tsv" > "$tmp/repo/tests/fm-test-ci-timings.tsv"
+  chmod +x "$tmp/repo/bin/fm-test-run.sh"
+  set +e
+  "$tmp/repo/bin/fm-test-run.sh" --check-coverage >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  [ "$rc" -ne 0 ] || fail "coverage guard accepted a lane whose budgeted schedule exceeds its ceiling"
+  grep -q 'needs [0-9]*s of budgeted schedule and reserves but its ceiling is 2700s' "$tmp/err" \
+    || fail "coverage guard did not name the infeasible lane: $(cat "$tmp/err")"
+  rm -rf "$tmp"
+  pass "coverage guard proves every CI lane's deadline and refuses an infeasible one"
+}
+
+# Scheduling fixture body: each script records its begin and end with a
+# sub-second clock into $FM_TEST_ENV_SCHED_LOG, so a test reads the real
+# execution overlap instead of the runner's replayed, per-script output order.
+write_overlap_fixture() { # <path>
+  cat >"$1" <<'SH'
+#!/usr/bin/env bash
+name=${0##*/}
+python3 -c 'import sys, time; print("begin", sys.argv[1], repr(time.time()))' "$name" >>"$FM_TEST_ENV_SCHED_LOG"
+sleep 1
+python3 -c 'import sys, time; print("end", sys.argv[1], repr(time.time()))' "$name" >>"$FM_TEST_ENV_SCHED_LOG"
+echo "ok - scheduling fixture"
+SH
+  chmod +x "$1"
+}
+
+# Print the begin/end sequence of an overlap log in time order, comma-joined.
+overlap_shape() { # <log> [count]
+  python3 - "$1" "${2:-0}" <<'PY'
+import sys
+rows = sorted((float(t), kind) for kind, _name, t in (line.split() for line in open(sys.argv[1])))
+kinds = [kind for _t, kind in rows]
+count = int(sys.argv[2])
+print(",".join(kinds[:count] if count else kinds))
+PY
+}
+
+# Print the resolved worker count a timing artifact's selection recorded.
+artifact_jobs() { # <artifact>
+  python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["selection"].split(";")[-1])' "$1"
+}
+
+expected_automatic_jobs() {
+  local n
+  n=$(getconf _NPROCESSORS_ONLN 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 1)
+  case "$n" in
+    ''|*[!0-9]*) n=1 ;;
+  esac
+  [ "$n" -le 4 ] || n=4
+  [ "$n" -ge 1 ] || n=1
+  printf '%s\n' "$n"
+}
+
+# Allowance, in whole seconds, the executor granted one script's attempt: the
+# span from its start to the earliest deadline bounding it.
+artifact_allowance_secs() { # <artifact> <script>
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+row = next(row for row in doc["scripts"] if row["path"] == sys.argv[2])
+started = next(item for item in row["events"] if item["name"] == "started")
+print(started["allowance_ms"] // 1000)
+PY
+}
+
+test_changed_uses_bounded_automatic_concurrency() {
+  local tmp repo script parallel_shape serial_shape expected_jobs bound_repo allowance
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-changed-consent.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  for script in fm-backend-herdr-smoke.test.sh fm-daemon.test.sh fm-pi-watch-extension.test.sh; do
+    write_overlap_fixture "$repo/tests/$script"
+    printf '# shared-probe-lib.sh\n' >>"$repo/tests/$script"
+  done
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm fixtures
+  printf '\n' >>"$repo/bin/shared-probe-lib.sh"
+
+  (cd "$repo" && FM_TEST_ENV_SCHED_LOG="$tmp/parallel.log" \
+    bin/fm-test-run.sh --changed --base HEAD --json "$tmp/parallel.json") \
+    >"$tmp/parallel.out" 2>"$tmp/parallel.err" \
+    || fail "default changed fixture run failed: $(cat "$tmp/parallel.err")"
+  expected_jobs=$(expected_automatic_jobs)
+  [ "$(artifact_jobs "$tmp/parallel.json")" = "jobs=$expected_jobs" ] \
+    || fail "plain --changed did not resolve $expected_jobs automatic workers: $(artifact_jobs "$tmp/parallel.json")"
+  if [ "$expected_jobs" -gt 1 ]; then
+    parallel_shape=$(overlap_shape "$tmp/parallel.log" 2)
+    [ "$parallel_shape" = begin,begin ] \
+      || fail "plain --changed did not use bounded concurrent scheduling: $parallel_shape"
+  fi
+
+  (cd "$repo" && FM_TEST_ENV_SCHED_LOG="$tmp/serial.log" \
+    bin/fm-test-run.sh --changed --base HEAD --jobs 1 --json "$tmp/serial.json") \
+    >"$tmp/serial.out" 2>"$tmp/serial.err" \
+    || fail "explicit serial changed fixture run failed: $(cat "$tmp/serial.err")"
+  serial_shape=$(overlap_shape "$tmp/serial.log")
+  [ "$serial_shape" = begin,end,begin,end,begin,end ] \
+    || fail "explicit --jobs 1 did not force serial execution: $serial_shape"
+  [ "$(artifact_jobs "$tmp/serial.json")" = jobs=1 ] \
+    || fail "explicit serial run did not record jobs=1: $(artifact_jobs "$tmp/serial.json")"
+
+  # A single unproven changed script still gets the automatic 1500s bound. The
+  # fixture's measured weight is large enough that the run's own deadline
+  # budget would allow more, so the granted allowance shows the bound applied.
+  bound_repo="$tmp/bound-repo"
+  script=tests/fm-calm-pi-extension.test.sh
+  mkdir -p "$bound_repo/bin" "$bound_repo/tests"
+  cp "$RUNNER" "$bound_repo/bin/fm-test-run.sh"
+  cp "$SUPERVISOR" "$bound_repo/bin/fm-test-supervisor.py"
+  cp "$DEADLINES_LIB" "$bound_repo/bin/fm-ci-deadlines.sh"
+  cp "$ROOT/tests/git-config-helpers.sh" "$bound_repo/tests/"
+  printf 'path\tms\n%s\t1800000\n' "$script" >"$bound_repo/tests/fm-test-ci-timings.tsv"
+  printf '#!/usr/bin/env bash\necho "ok - bounded changed fixture"\n' >"$bound_repo/$script"
+  chmod +x "$bound_repo/bin/fm-test-run.sh" "$bound_repo/bin/fm-test-supervisor.py" "$bound_repo/$script"
+  git -C "$bound_repo" init -q
+  git -C "$bound_repo" add .
+  git -C "$bound_repo" -c user.name=test -c user.email=test@example.invalid commit -qm baseline
+  printf '\n' >>"$bound_repo/$script"
+  (cd "$bound_repo" && bin/fm-test-run.sh --changed --base HEAD --json "$tmp/bound.json") \
+    >"$tmp/bound.out" 2>"$tmp/bound.err" \
+    || fail "single changed script failed: $(cat "$tmp/bound.err")"
+  allowance=$(artifact_allowance_secs "$tmp/bound.json" "$script")
+  [ "$allowance" -eq 1500 ] \
+    || fail "single unproven changed script did not receive the automatic 1500s bound, got ${allowance}s"
+  (cd "$bound_repo" && bin/fm-test-run.sh "$script" --json "$tmp/named.json") \
+    >"$tmp/named.out" 2>"$tmp/named.err" \
+    || fail "named script failed: $(cat "$tmp/named.err")"
+  allowance=$(artifact_allowance_secs "$tmp/named.json" "$script")
+  [ "$allowance" -gt 1500 ] \
+    || fail "a named script took the --changed automatic bound, got ${allowance}s"
+
+  rm -rf "$tmp"
+  pass "changed defaults to bounded automatic scheduling with serial override"
+}
+
+test_changed_bound_gives_slow_watcher_suites_headroom() {
+  local tmp repo script allowance budget
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-watch-bound.XXXXXX")
+  repo="$tmp/repo"
+  script=tests/fm-watch-triage.test.sh
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$SUPERVISOR" "$repo/bin/fm-test-supervisor.py"
+  cp "$DEADLINES_LIB" "$repo/bin/fm-ci-deadlines.sh"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/fm-test-ci-timings.tsv" "$repo/tests/"
+  printf '#!/usr/bin/env bash\necho "ok - healthy but slow watcher suite"\n' >"$repo/$script"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm-test-supervisor.py" "$repo/$script"
+  git -C "$repo" init -q
+  git -C "$repo" add .
+  git -C "$repo" -c user.name=test -c user.email=test@example.invalid commit -qm baseline
+  printf '\n' >>"$repo/$script"
+  (cd "$repo" && bin/fm-test-run.sh --changed --base HEAD --json "$tmp/out.json") >"$tmp/out" 2>"$tmp/err" \
+    || fail "healthy changed watcher script must pass: $(cat "$tmp/out" "$tmp/err")"
+  allowance=$(artifact_allowance_secs "$tmp/out.json" "$script")
+  # The slowest measured suite needs its whole duration budget (2x its
+  # committed hint plus 10s) inside the automatic bound.
+  budget=$(awk -F '\t' -v s="$script" '$1 == s { print int($2 * 2 / 1000) + 10 }' "$ROOT/tests/fm-test-ci-timings.tsv")
+  [ -n "$budget" ] || fail "$script has no committed duration hint"
+  [ "$allowance" -ge "$budget" ] \
+    || fail "automatic --changed allowance for $script (${allowance}s) is below its ${budget}s duration budget"
+  [ "$allowance" -le 1500 ] \
+    || fail "automatic --changed allowance for $script exceeds the 1500s bound, got ${allowance}s"
+  rm -rf "$tmp"
+  pass "the automatic --changed bound gives the slow watcher suite its full duration budget"
+}
+
+test_script_list_uses_bounded_automatic_concurrency() {
+  local tmp repo script parallel_shape serial_shape mixed_shape expected_jobs
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-script-list.XXXXXX")
+  repo="$tmp/repo"
+  init_changed_fixture_repo "$repo"
+  # fm-cd-pretool-check and fm-pr-merge are individually proven isolated;
+  # fm-backend-orca is not, so it must still land in the serial tail.
+  for script in fm-cd-pretool-check.test.sh fm-pr-merge.test.sh fm-backend-orca.test.sh; do
+    write_overlap_fixture "$repo/tests/$script"
+  done
+  expected_jobs=$(expected_automatic_jobs)
+
+  (cd "$repo" && FM_TEST_ENV_SCHED_LOG="$tmp/parallel.log" \
+    bin/fm-test-run.sh tests/fm-cd-pretool-check.test.sh tests/fm-pr-merge.test.sh \
+      --json "$tmp/parallel.json") >"$tmp/parallel.out" 2>"$tmp/parallel.err" \
+    || fail "default script-list run failed: $(cat "$tmp/parallel.err")"
+  [ "$(artifact_jobs "$tmp/parallel.json")" = "jobs=$expected_jobs" ] \
+    || fail "a plain script list did not resolve $expected_jobs workers: $(artifact_jobs "$tmp/parallel.json")"
+  if [ "$expected_jobs" -gt 1 ]; then
+    parallel_shape=$(overlap_shape "$tmp/parallel.log")
+    [ "$parallel_shape" = begin,begin,end,end ] \
+      || fail "a plain script list did not use bounded concurrent scheduling: $parallel_shape"
+  fi
+
+  (cd "$repo" && FM_TEST_ENV_SCHED_LOG="$tmp/serial.log" \
+    bin/fm-test-run.sh tests/fm-cd-pretool-check.test.sh tests/fm-pr-merge.test.sh \
+      --jobs 1 --json "$tmp/serial.json") >"$tmp/serial.out" 2>"$tmp/serial.err" \
+    || fail "explicit serial script-list run failed: $(cat "$tmp/serial.err")"
+  serial_shape=$(overlap_shape "$tmp/serial.log")
+  [ "$serial_shape" = begin,end,begin,end ] \
+    || fail "explicit --jobs 1 did not force a serial script list: $serial_shape"
+  [ "$(artifact_jobs "$tmp/serial.json")" = jobs=1 ] \
+    || fail "explicit serial script list did not record jobs=1: $(artifact_jobs "$tmp/serial.json")"
+
+  # An unproven script in the list is scheduled around, never refused and never
+  # run beside another script.
+  (cd "$repo" && FM_TEST_ENV_SCHED_LOG="$tmp/mixed.log" \
+    bin/fm-test-run.sh tests/fm-cd-pretool-check.test.sh tests/fm-pr-merge.test.sh \
+      tests/fm-backend-orca.test.sh) >"$tmp/mixed.out" 2>"$tmp/mixed.err" \
+    || fail "mixed proven/unproven script list failed: $(cat "$tmp/mixed.err")"
+  if [ "$expected_jobs" -gt 1 ]; then
+    mixed_shape=$(overlap_shape "$tmp/mixed.log")
+    [ "$mixed_shape" = begin,begin,end,end,begin,end ] \
+      || fail "an unproven script was not kept in the serial tail: $mixed_shape"
+  fi
+  python3 - "$tmp/mixed.log" <<'PY' || fail "the unproven script did not run last: $(cat "$tmp/mixed.log")"
+import sys
+rows = sorted((float(t), kind, name) for kind, name, t in (line.split() for line in open(sys.argv[1])))
+assert rows[-2][1:] == ("begin", "fm-backend-orca.test.sh"), rows
+PY
+
+  rm -rf "$tmp"
+  pass "a plain script list defaults to bounded automatic concurrency with an unproven serial tail"
+}
+
+test_concurrent_runs_are_ordered_longest_first() {
+  local tmp repo script
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-order.XXXXXX")
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$SUPERVISOR" "$repo/bin/fm-test-supervisor.py"
+  cp "$DEADLINES_LIB" "$repo/bin/fm-ci-deadlines.sh"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm-test-supervisor.py"
+  printf 'path\tms\ntests/fm-session-lock-ancestry.test.sh\t1000\ntests/fm-task-inbox.test.sh\t90000\n' \
+    >"$repo/tests/fm-test-ci-timings.tsv"
+  for script in fm-session-lock-ancestry.test.sh fm-task-inbox.test.sh; do
+    printf '#!/usr/bin/env bash\necho "ok - ordering fixture"\n' >"$repo/tests/$script"
+    chmod +x "$repo/tests/$script"
+  done
+  (cd "$repo" && bin/fm-test-run.sh --jobs 2 \
+    tests/fm-session-lock-ancestry.test.sh tests/fm-task-inbox.test.sh --json "$tmp/out.json") \
+    >"$tmp/out" 2>"$tmp/err" || fail "ordering fixture failed: $(cat "$tmp/err")"
+  # The executor launches in its planned order, so the planned inventory is the
+  # schedule the workers were handed.
+  python3 - "$tmp/out.json" <<'PY' || fail "concurrent run did not start the longest script first: $(cat "$tmp/out")"
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+planned = [row["path"] for row in doc["planned"]]
+assert planned == ["tests/fm-task-inbox.test.sh", "tests/fm-session-lock-ancestry.test.sh"], planned
+PY
+  rm -rf "$tmp"
+  pass "a concurrent run starts the longest-hint script first"
+}
+
+test_windows_posix_mode_emulation_does_not_fail_parallel_runs() {
+  local tmp repo fakebin real_stat out rc script
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-windows-modes.XXXXXX")
+  repo="$tmp/repo"
+  fakebin="$tmp/fakebin"
+  real_stat=$(command -v stat)
+  init_changed_fixture_repo "$repo"
+  mkdir -p "$fakebin"
+  # A native-Windows Bash layer reports synthetic POSIX modes through stat.
+  # Upstream's shell runner exempted that host from its worker-root mode check;
+  # the credential-domain executor has no such check to exempt, because it
+  # creates each private root itself. A run under that emulation must still
+  # pass, and each child must still get its own kernel-0700 TMPDIR.
+  cat >"$fakebin/stat" <<'SH'
+#!/usr/bin/env bash
+if [ "${1:-}" = -c ] && [ "${2:-}" = %a ]; then
+  printf '%s\n' 755
+  exit 0
+fi
+exec "$FM_TEST_ENV_REAL_STAT" "$@"
+SH
+  chmod +x "$fakebin/stat"
+  for script in fm-cd-pretool-check.test.sh fm-pr-merge.test.sh; do
+    cat >"$repo/tests/$script" <<'SH'
+#!/usr/bin/env bash
+emulated=$(stat -c %a "$TMPDIR")
+[ "$emulated" = 755 ] || { echo "not ok - the emulated stat did not reach the child: $emulated"; exit 1; }
+mode=$(python3 -c 'import os, stat; print(oct(stat.S_IMODE(os.stat(os.environ["TMPDIR"]).st_mode)))')
+[ "$mode" = 0o700 ] || { echo "not ok - private TMPDIR mode is $mode"; exit 1; }
+printf '%s\n' "$TMPDIR" >>"$FM_TEST_ENV_TMPDIR_LOG"
+echo "ok - private TMPDIR is 0700"
+SH
+    chmod +x "$repo/tests/$script"
+  done
+  set +e
+  out=$(cd "$repo" && PATH="$fakebin:$PATH" FM_TEST_ENV_REAL_STAT="$real_stat" \
+    FM_TEST_ENV_TMPDIR_LOG="$tmp/tmpdirs" \
+    bin/fm-test-run.sh --jobs 2 tests/fm-cd-pretool-check.test.sh tests/fm-pr-merge.test.sh 2>&1)
+  rc=$?
+  set -e
+  expect_code 0 "$rc" "POSIX-mode emulation"
+  assert_contains "$out" "FM_TEST_SUMMARY total=2 failed=0" \
+    "mode emulation did not complete both parallel scripts"
+  [ "$(LC_ALL=C sort -u "$tmp/tmpdirs" | wc -l | tr -d ' ')" = 2 ] \
+    || fail "parallel children did not get distinct private TMPDIRs: $(cat "$tmp/tmpdirs")"
+  rm -rf "$tmp"
+  pass "emulated POSIX modes never fail a parallel run, and each private root stays 0700"
+}
+
+test_per_script_timeout_bounds_a_hang() {
+  local tmp repo runner hang rc began ended grandchild_pid grandchild waited
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-hang.XXXXXX")
+  repo="$tmp/repo"
+  runner="$repo/bin/fm-test-run.sh"
+  hang=tests/fm-hang-fixture.test.sh
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$runner"
+  cp "$SUPERVISOR" "$repo/bin/fm-test-supervisor.py"
+  cp "$DEADLINES_LIB" "$repo/bin/fm-ci-deadlines.sh"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  grandchild_pid="$tmp/grandchild.pid"
+  cat >"$repo/$hang" <<'SH'
+#!/usr/bin/env bash
+echo "ok - fixture is about to hang"
+sh -c 'trap "" TERM; echo $$ >"$1"; sleep 600' _ "$FM_TEST_ENV_GRANDCHILD_PID" &
+sleep 600
+SH
+  chmod +x "$runner" "$repo/bin/fm-test-supervisor.py" "$repo/$hang"
+
+  began=$(date +%s)
+  set +e
+  FM_TEST_ENV_GRANDCHILD_PID="$grandchild_pid" \
+    "$runner" --per-script-timeout-secs 3 "$hang" >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  ended=$(date +%s)
+
+  [ "$rc" -ne 0 ] || fail "a terminated script must fail the run: $(cat "$tmp/out")"
+  [ "$((ended - began))" -lt 120 ] \
+    || fail "the per-script bound did not stop a 600s hang (took $((ended - began))s)"
+  grep -Fq 'exceeded the per-script bound' "$tmp/out" \
+    || fail "the terminated script was not named: $(cat "$tmp/out")"
+  grep -Eq 'FM_TEST_END .* exit=124 ' "$tmp/out" \
+    || fail "a terminated script must be recorded as exit 124: $(cat "$tmp/out")"
+  # The run still completes and accounts for the script, rather than dying.
+  grep -Fq 'FM_TEST_SUMMARY total=1 failed=1' "$tmp/out" \
+    || fail "the bounded run did not report a complete summary: $(cat "$tmp/out")"
+  [ -s "$grandchild_pid" ] || fail "the hanging fixture did not record its grandchild"
+  grandchild=$(cat "$grandchild_pid")
+  waited=0
+  while kill -0 "$grandchild" 2>/dev/null && [ "$waited" -lt 50 ]; do
+    sleep 0.1
+    waited=$((waited + 1))
+  done
+  if kill -0 "$grandchild" 2>/dev/null; then
+    kill -KILL "$grandchild" 2>/dev/null || true
+    fail "the timed-out script left grandchild $grandchild running"
+  fi
+
+  set +e
+  "$runner" --per-script-timeout-secs nope "$hang" >"$tmp/o2" 2>"$tmp/e2"
+  rc=$?
+  set -e
+  [ "$rc" -eq 2 ] || fail "--per-script-timeout-secs with a non-number must be refused, got $rc"
+
+  rm -rf "$tmp"
+  pass "--per-script-timeout-secs turns a hung script into a bounded failure"
+}
+
+test_herdr_ci_family_run_has_a_step_timeout() {
+  # The required Herdr lane's hang tripwire is the executor's per-attempt
+  # deadline inside the shard-run step, not the job cap: each attempt is bounded
+  # by its enforced duration budget, and the job ceiling the executor's
+  # interior deadlines derive from equals the job's timeout. A step-level
+  # timeout-minutes would kill the step before the executor publishes its
+  # terminal evidence, so the step must not carry one. Parse the workflow as
+  # YAML so nested `with.name` artifact keys cannot masquerade as the contract.
+  command -v ruby >/dev/null 2>&1 \
+    || fail "ruby is required to parse .github/workflows/ci.yml as YAML"
+  local json job_timeout ceiling_env lane_ceiling
+  json=$(ruby -ryaml -rjson -rshellwords -e '
+doc = YAML.load_file(ARGV[0])
+job = doc.fetch("jobs").fetch("tests-herdr")
+steps = job.fetch("steps").select { |s|
+  s.is_a?(Hash) && s["run"].to_s.lines.any? { |l| (Shellwords.split(l) rescue [])[0] == "bin/fm-test-run.sh" }
+}
+raise "expected exactly one shard-run step, found #{steps.length}" unless steps.length == 1
+step = steps.first
+raise "shard-run step carries a step timeout-minutes" if step.key?("timeout-minutes")
+words = Shellwords.split(step["run"].gsub("\\\n", " "))
+start = words.index("bin/fm-test-run.sh")
+argv = words[start..-1]
+raise "shard run does not enforce duration budgets" unless argv.include?("--enforce-duration-budgets")
+raise "shard run does not name a lane" unless argv.include?("--lane")
+puts JSON.generate(
+  "job_timeout" => job.fetch("timeout-minutes"),
+  "ceiling_env" => job.fetch("env", {}).fetch("FM_CI_JOB_CEILING_SECS")
+)
+' "$ROOT/.github/workflows/ci.yml") \
+    || fail "tests-herdr shard run is not bounded by the executor's per-attempt deadline"
+  job_timeout=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["job_timeout"])' <<<"$json")
+  ceiling_env=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ceiling_env"])' <<<"$json")
+  lane_ceiling=$("$RUNNER" --lane-ceiling-secs real-herdr-gated-1of2)
+  [ "$((job_timeout * 60))" = "$lane_ceiling" ] \
+    || fail "tests-herdr job timeout ${job_timeout}m disagrees with the runner's ${lane_ceiling}s Herdr tier"
+  [ "$ceiling_env" = "$lane_ceiling" ] \
+    || fail "tests-herdr FM_CI_JOB_CEILING_SECS ($ceiling_env) disagrees with its ${lane_ceiling}s tier"
+  pass "Herdr CI shard run is bounded by enforced per-attempt deadlines under its tier ceiling"
+}
+
+test_jobs_admits_a_concurrent_safe_family() {
+  local tmp repo rc external script
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-jobs-admit.XXXXXX")
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$SUPERVISOR" "$repo/bin/fm-test-supervisor.py"
+  cp "$DEADLINES_LIB" "$repo/bin/fm-ci-deadlines.sh"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/fm-test-ci-timings.tsv" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm-test-supervisor.py"
+  # --list exits before the admission guard, so this has to be a real run for
+  # the assertion to mean anything. Two watcher-wake-lock members exercise
+  # admission and the concurrent scheduler for real.
+  for script in fm-supervision-events.test.sh fm-session-lock-ancestry.test.sh; do
+    write_overlap_fixture "$repo/tests/$script"
+  done
+  set +e
+  (cd "$repo" && FM_TEST_ENV_SCHED_LOG="$tmp/admit.log" bin/fm-test-run.sh --jobs 2 \
+    tests/fm-supervision-events.test.sh tests/fm-session-lock-ancestry.test.sh) \
+    >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 0 ] || fail "--jobs on a proven family must be admitted, got $rc: $(cat "$tmp/err") $(cat "$tmp/out")"
+  grep -Fq 'FM_TEST_SUMMARY total=2 failed=0' "$tmp/out" \
+    || fail "the admitted concurrent run did not report both scripts green: $(cat "$tmp/out")"
+  [ "$(overlap_shape "$tmp/admit.log")" = begin,begin,end,end ] \
+    || fail "the admitted family did not run concurrently: $(overlap_shape "$tmp/admit.log")"
+
+  set +e
+  (cd "$repo" && bin/fm-test-run.sh --jobs 5 tests/fm-session-lock-ancestry.test.sh) \
+    >"$tmp/over-cap.out" 2>"$tmp/over-cap.err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 2 ] || fail "a family run above its proven four-worker cap must be refused, got $rc"
+
+  external="$tmp/fm-session-lock-ancestry.test.sh"
+  printf '#!/usr/bin/env bash\necho "ok - colliding external fixture"\n' >"$external"
+  chmod +x "$external"
+  set +e
+  (cd "$repo" && bin/fm-test-run.sh --jobs 2 "$external") >"$tmp/external.out" 2>"$tmp/external.err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 2 ] \
+    || fail "an external script colliding with a proven family member must be refused, got $rc"
+  rm -rf "$tmp"
+  pass "--jobs admits and schedules a family with a recorded concurrent proof"
+}
+
+test_family_proofs_run_in_separate_concurrent_phases() {
+  local tmp repo script
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-family-phases.XXXXXX")
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$SUPERVISOR" "$repo/bin/fm-test-supervisor.py"
+  cp "$DEADLINES_LIB" "$repo/bin/fm-ci-deadlines.sh"
+  cp "$ROOT/tests/git-config-helpers.sh" "$ROOT/tests/fm-test-ci-timings.tsv" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm-test-supervisor.py"
+  for script in \
+    fm-calm-pi-extension.test.sh fm-vendor-auth-probe.test.sh \
+    fm-pr-check-security.test.sh fm-teardown.test.sh; do
+    write_overlap_fixture "$repo/tests/$script"
+  done
+
+  (cd "$repo" && FM_TEST_ENV_SCHED_LOG="$tmp/phases.log" bin/fm-test-run.sh \
+      tests/fm-pr-check-security.test.sh tests/fm-calm-pi-extension.test.sh \
+      tests/fm-teardown.test.sh tests/fm-vendor-auth-probe.test.sh --jobs 4) \
+    >"$tmp/out" 2>"$tmp/err" \
+    || fail "cross-family phase fixture failed: $(cat "$tmp/err")"
+
+  python3 - "$tmp/phases.log" <<'PY' \
+    || fail "family-proof scripts from different families overlapped: $(cat "$tmp/phases.log")"
+import sys
+family = {
+    "fm-calm-pi-extension.test.sh": "pure-contract-unit",
+    "fm-vendor-auth-probe.test.sh": "pure-contract-unit",
+    "fm-pr-check-security.test.sh": "pr-forge",
+    "fm-teardown.test.sh": "pr-forge",
+}
+rows = sorted((float(t), kind, name) for kind, name, t in (line.split() for line in open(sys.argv[1])))
+active = set()
+overlap = {"pure-contract-unit": False, "pr-forge": False}
+for _t, kind, name in rows:
+    if kind == "begin":
+        assert all(family[other] == family[name] for other in active), (active, name)
+        active.add(name)
+        if len(active) > 1:
+            overlap[family[name]] = True
+    else:
+        active.discard(name)
+assert not active, active
+assert all(overlap.values()), overlap
+PY
+
+  rm -rf "$tmp"
+  pass "family proofs run concurrently only within separate family phases"
+}
+
+test_unmapped_new_test_never_inherits_family_concurrency() {
+  local tmp repo rc script
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-unmapped.XXXXXX")
+  repo="$tmp/repo"
+  mkdir -p "$repo/bin" "$repo/tests"
+  cp "$RUNNER" "$repo/bin/fm-test-run.sh"
+  cp "$SUPERVISOR" "$repo/bin/fm-test-supervisor.py"
+  cp "$DEADLINES_LIB" "$repo/bin/fm-ci-deadlines.sh"
+  cp "$ROOT/tests/git-config-helpers.sh" "$repo/tests/"
+  chmod +x "$repo/bin/fm-test-run.sh" "$repo/bin/fm-test-supervisor.py"
+  # Two members of the proven residual family, plus a test basename the family
+  # map has never seen - the shape of any test added tomorrow.
+  for script in fm-procevent.test.sh fm-quota-choose.test.sh fm-zz-unmapped-fixture.test.sh; do
+    printf '#!/usr/bin/env bash\necho "ok - %s fixture"\n' "$script" >"$repo/tests/$script"
+    chmod +x "$repo/tests/$script"
+  done
+
+  set +e
+  (cd "$repo" && bin/fm-test-run.sh --jobs 2 \
+    tests/fm-procevent.test.sh tests/fm-quota-choose.test.sh) \
+    >"$tmp/family.out" 2>"$tmp/family.err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 0 ] \
+    || fail "two members of the proven residual family must be admitted, got $rc: $(cat "$tmp/family.err")"
+  grep -Fq 'FM_TEST_SUMMARY total=2 failed=0' "$tmp/family.out" \
+    || fail "the admitted residual-family run did not report both scripts green: $(cat "$tmp/family.out")"
+
+  set +e
+  (cd "$repo" && bin/fm-test-run.sh --jobs 2 \
+    tests/fm-procevent.test.sh tests/fm-zz-unmapped-fixture.test.sh) \
+    >"$tmp/unmapped.out" 2>"$tmp/unmapped.err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 2 ] \
+    || fail "an unclassified new test must not be admitted under --jobs, got $rc: $(cat "$tmp/unmapped.out")"
+  grep -Fq 'fm-zz-unmapped-fixture.test.sh' "$tmp/unmapped.err" \
+    || fail "the refusal did not name the unclassified script: $(cat "$tmp/unmapped.err")"
+
+  # It is only concurrency that is refused: the same script still runs serially.
+  set +e
+  (cd "$repo" && bin/fm-test-run.sh tests/fm-zz-unmapped-fixture.test.sh) \
+    >"$tmp/serial.out" 2>"$tmp/serial.err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 0 ] \
+    || fail "an unclassified test must still run serially, got $rc: $(cat "$tmp/serial.err")"
+  grep -Eq '^FM_TEST_BEGIN .+ family=unclassified expected_gate_skip=none$' "$tmp/serial.out" \
+    || fail "the unmapped fixture did not land in the catch-all family: $(cat "$tmp/serial.out")"
+  rm -rf "$tmp"
+  pass "an unclassified new test stays serial while the proven residual family runs concurrently"
+}
+
+test_jobs_lists_a_portable_parallel_lane() {
+  local tmp rc
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-jobs-parallel.XXXXXX")
+  set +e
+  "$RUNNER" --jobs 2 --lane portable-parallel-1 --list >"$tmp/out" 2>"$tmp/err"
+  rc=$?
+  set -e
+  [ "$rc" -eq 0 ] || fail "--jobs 2 --lane portable-parallel-1 --list must succeed, got $rc: $(cat "$tmp/err")"
+  [ -s "$tmp/out" ] || fail "portable parallel 1 listed no scripts under --jobs 2"
+  rm -rf "$tmp"
+  pass "--jobs 2 is accepted on a portable parallel lane"
+}
+
+test_portable_serial_hint_coverage_is_reported_and_bounded() {
+  local out serial unhinted max budget
+  # Shards are packed from measured duration hints, so an unmeasured script is
+  # placed on a guess. Enough of them and the partition still looks balanced by
+  # script count while one shard carries far more real work than another and
+  # reaches its CI job cap. The coverage guard therefore reports the unmeasured
+  # share and refuses past its bound; assert that contract is live rather than
+  # trusting the hint table to stay fresh on its own.
+  out=$("$RUNNER" --check-coverage)
+  assert_contains "$out" "serial_unhinted=" "coverage guard must report the unmeasured serial share"
+  serial=$(printf '%s\n' "$out" | sed -n 's/.*[^_]serial=\([0-9][0-9]*\).*/\1/p')
+  unhinted=$(printf '%s\n' "$out" | sed -n 's/.*serial_unhinted=\([0-9][0-9]*\).*/\1/p')
+  [ -n "$serial" ] && [ -n "$unhinted" ] \
+    || fail "coverage summary must carry numeric serial counts: $out"
+  [ "$serial" -gt 0 ] || fail "portable serial lane must be non-empty, got $serial"
+  [ "$unhinted" -le "$serial" ] \
+    || fail "unmeasured count $unhinted exceeds the serial lane size $serial"
+  # 15% is the guard's own bound; staying well inside it is what keeps the
+  # balance evidence-based. Refresh from a green run's timing artifacts when
+  # this trips (docs/fm-test-portable-shards.md).
+  [ "$((unhinted * 100))" -le "$((serial * 15))" ] \
+    || fail "$unhinted of $serial portable serial scripts lack a measured hint; refresh them"
+  # A complete partition can still overflow a CI job. Assert the runner's
+  # modeled packing target through its executable interface, not source hints.
+  # An indivisible suite may exceed the 15-minute target when it occupies a
+  # shard alone; the guard still refuses a multi-script overflow.
+  max=$(printf '%s\n' "$out" | sed -n 's/.*serial_max_ms=\([0-9][0-9]*\).*/\1/p')
+  budget=$(printf '%s\n' "$out" | sed -n 's/.*serial_budget_ms=\([0-9][0-9]*\).*/\1/p')
+  [ -n "$max" ] && [ -n "$budget" ] \
+    || fail "coverage summary must carry serial packing and budget: $out"
+  [ "$budget" -eq 900000 ] || fail "packing target must be fifteen minutes, got $budget"
+  [ "$max" -gt 0 ] || fail "largest serial shard packed ${max}ms"
+  pass "coverage guard bounds the unmeasured share and serial packing within fifteen minutes"
+}
+
+test_gate_skip_reason_is_recorded() {
+  local tmp skip_f out json
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-skipreason.XXXXXX")
+  skip_f="$tmp/skip.test.sh"
+  out="$tmp/out.txt"
+  json="$tmp/timing.json"
+  cat >"$skip_f" <<'SH'
+#!/usr/bin/env bash
+echo "skip: live: fmnosuchharness absent"
+exit 0
+SH
+  chmod +x "$skip_f"
+  "$RUNNER" --json "$json" "$skip_f" >"$out" 2>"$tmp/err.txt" \
+    || fail "a capability skip must still exit 0 from the runner"
+  grep -q 'live: fmnosuchharness absent' "$tmp/err.txt" \
+    || fail "the runner log must name what this host could not exercise: $(cat "$tmp/err.txt")"
+  python3 -c '
+import json, sys
+doc = json.load(open(sys.argv[1]))
+record = doc["scripts"][0]
+assert record["gate_skip"] is True, record
+assert record["gate_skip_reason"] == "live: fmnosuchharness absent", record
+' "$json" || { rm -rf "$tmp"; fail "the timing artifact must carry the skip reason"; }
+  rm -rf "$tmp"
+  pass "a gate skip records why it skipped"
+}
+
+test_a_run_that_ran_records_no_skip_reason() {
+  local tmp ran_f json
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-test-run-ranreason.XXXXXX")
+  ran_f="$tmp/ran.test.sh"
+  json="$tmp/timing.json"
+  cat >"$ran_f" <<'SH'
+#!/usr/bin/env bash
+echo "ok - ran"
+exit 0
+SH
+  chmod +x "$ran_f"
+  "$RUNNER" --json "$json" "$ran_f" >"$tmp/out.txt" 2>&1 \
+    || fail "a passing fixture must exit 0 from the runner"
+  python3 -c '
+import json, sys
+doc = json.load(open(sys.argv[1]))
+record = doc["scripts"][0]
+assert record["gate_skip"] is False, record
+assert record["gate_skip_reason"] == "", record
+' "$json" || { rm -rf "$tmp"; fail "a script that ran must carry an empty skip reason"; }
+  rm -rf "$tmp"
+  pass "a script that actually ran records no skip reason"
+}
+
+test_ci_budget_warn_annotates_over_budget_lanes_without_failing() {
+  local tmp out rc
+  tmp=$(fm_test_tmproot fm-ci-budget-warn)
+  cat >"$tmp/aggregate.json" <<'JSON'
+{
+  "kind": "aggregate",
+  "lanes": [
+    {"selection": "lane=portable-serial-1of18;fail-on-gate-skip=1", "summary": {"duration_ms": 1200000}},
+    {"selection": "lane=portable-parallel-1", "summary": {"duration_ms": 1199999}}
+  ]
+}
+JSON
+  mkdir -p "$tmp/lint"
+  printf 'partition\t2\nwall_seconds\t1200\n' >"$tmp/lint/partition-2.tsv"
+  printf 'partition\t1\nwall_seconds\t1199\n' >"$tmp/lint/partition-1.tsv"
+
+  rc=0
+  out=$(GITHUB_ACTIONS=true bash "$ROOT/bin/fm-ci-budget-warn.sh" \
+    "$tmp/aggregate.json" "$tmp/lint" 2>"$tmp/err") || rc=$?
+  [ "$rc" -eq 0 ] || fail "budget warn must not fail, got $rc"$'\n'"$out"$'\n'"$(cat "$tmp/err")"
+  assert_contains "$out" "::warning title=CI budget::lane portable-serial-1of18 command time was 20.0 minutes, above the 20-minute healthy budget" \
+    "over-budget lane did not emit a GitHub warning annotation"
+  printf '%s\n' "$out" | grep -q 'fail-on-gate-skip' \
+    && fail "budget warning printed runner flags instead of the lane name"$'\n'"$out"
+  assert_contains "$out" "::warning title=CI budget::lint partition 2 command time was 20.0 minutes, above the 20-minute healthy budget" \
+    "over-budget lint partition did not emit a GitHub warning annotation"
+  printf '%s\n' "$out" | grep -q 'portable-parallel-1' \
+    && fail "a lane one millisecond under budget was warned"
+  printf '%s\n' "$out" | grep -q 'lint partition 1' \
+    && fail "a lint partition under budget was warned"
+
+  rc=0
+  out=$(GITHUB_ACTIONS=true bash "$ROOT/bin/fm-ci-budget-warn.sh" \
+    "$tmp/missing.json" 2>"$tmp/missing.err") || rc=$?
+  [ "$rc" -eq 0 ] || fail "missing aggregate must still exit 0, got $rc"
+  assert_contains "$out" "::warning title=CI budget::no aggregate timing JSON" \
+    "missing aggregate did not warn"
+  pass "budget warn annotates 20-minute overruns and never fails the job"
+}
+
 
 ALL_TESTS=(
   test_list_all_exact_suite_coverage
@@ -1991,6 +3302,36 @@ ALL_TESTS=(
   test_duration_budget_warns_and_ci_enforces
   test_aggregate_json
   test_aggregate_from_ci_artifacts_uses_newest_rerun_attempt
+  test_coverage_guard_proves_lane_deadlines
+  test_task_marker_refuses_the_primary_checkout
+  test_changed_runner_surfaces_select_their_family
+  test_shell_line_ending_policy_selects_runner_contract
+  test_changed_remote_inheritance_selects_generation_contract
+  test_changed_bin_reference_selects_per_script_not_per_family
+  test_live_guards_expect_a_capability_skip_class
+  test_tern_family_selection
+  test_list_scheduled_proven_isolated_uses_serial_weights
+  test_list_scheduled_non_lane_selections_use_serial_weights
+  test_portable_parallel_lanes_stay_duration_balanced
+  test_portable_serial_packing_budget_boundary
+  test_changed_shared_fixture_selects_its_readers
+  test_changed_t3_sources_select_their_readers
+  test_max_wall_ms_is_a_result_not_advice
+  test_changed_uses_bounded_automatic_concurrency
+  test_changed_bound_gives_slow_watcher_suites_headroom
+  test_script_list_uses_bounded_automatic_concurrency
+  test_concurrent_runs_are_ordered_longest_first
+  test_gate_skip_reason_is_recorded
+  test_a_run_that_ran_records_no_skip_reason
+  test_windows_posix_mode_emulation_does_not_fail_parallel_runs
+  test_per_script_timeout_bounds_a_hang
+  test_ci_budget_warn_annotates_over_budget_lanes_without_failing
+  test_herdr_ci_family_run_has_a_step_timeout
+  test_jobs_lists_a_portable_parallel_lane
+  test_jobs_admits_a_concurrent_safe_family
+  test_family_proofs_run_in_separate_concurrent_phases
+  test_unmapped_new_test_never_inherits_family_concurrency
+  test_portable_serial_hint_coverage_is_reported_and_bounded
 )
 
 # Optional targeted subset: FM_TEST_RUN_ONLY="test_a test_b" runs only those,

@@ -49,6 +49,7 @@ LEASE_DIRECTORY_ROOT = pathlib.Path("/tmp/fm-test-credential-leases")
 QUIESCE_GRACE = 3.0
 TERMINAL_PUBLISH_RESERVE_PER_ATTEMPT = 15.0
 OUTPUT_TAIL_BYTES = 32768
+FIRST_LINE_BYTES = 1024
 IMMUTABLE_PLANNED_FIELDS = (
     "index",
     "path",
@@ -764,6 +765,7 @@ class Attempt:
     started_mono: float | None = None
     deadline_mono: float | None = None
     budget_deadline_derived: bool = False
+    script_timeout_derived: bool = False
     wait_status: int | None = None
     completion_observed_mono: float | None = None
     deadline_expired: bool = False
@@ -891,6 +893,7 @@ class LaneExecutor:
                 "duration_ms": 0,
                 "exit": None,
                 "gate_skip": False,
+                "gate_skip_reason": "",
                 "required_gate_skip_seen": False,
                 "duration_budget_exceeded": False,
                 "duration_baseline_measured": item.get("duration_baseline_ms") is not None,
@@ -967,10 +970,11 @@ class LaneExecutor:
         waves: list[list[dict[str, Any]]] = []
         parallel: list[dict[str, Any]] = []
         for row in rows:
-            if row["phase"] == "serial":
+            if parallel and row["phase"] != parallel[0]["phase"]:
                 while parallel:
                     waves.append(parallel[:jobs])
                     parallel = parallel[jobs:]
+            if row["phase"] == "serial":
                 waves.append([row])
             else:
                 parallel.append(row)
@@ -1251,7 +1255,20 @@ class LaneExecutor:
         # prefer it for scratch. Point it at the leased-owned private tmp so that
         # scratch lands where the child can write.
         env["RUNNER_TEMP"] = str(private / "t")
+        # Fixture Git isolation (tests/git-config-helpers.sh owns the contract):
+        # the global layer is the child's own private file and the system layer
+        # is off, so host signing, hooks, or URL rewrites never reach a test.
+        # Repository-location variables (GIT_DIR, GIT_WORK_TREE, ...) are never
+        # forwarded because the allowlist above does not name them.
         env["GIT_CONFIG_GLOBAL"] = str(private / "h" / ".gitconfig")
+        env["GIT_CONFIG_NOSYSTEM"] = "1"
+        # tests/git-config-helpers.sh replaces the global layer with /dev/null,
+        # which drops the private file's safe.directory; a leased identity does
+        # not own the checkout, so trust it at command-line scope as well, which
+        # the helper deliberately leaves in force.
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = "safe.directory"
+        env["GIT_CONFIG_VALUE_0"] = str(self.manifest["root"])
         env["FM_TEST_CONTAINMENT_MODE"] = "required" if self.required else "developer-non-enforcing"
         return env
 
@@ -1369,6 +1386,11 @@ class LaneExecutor:
                 attempt.deadline_mono = min(budget_deadline, attempt.deadline_mono)
             if self.required and baseline_ms is not None and attempt.deadline_mono - attempt.started_mono < baseline_seconds:
                 raise ContainmentError(f"startup exceeded the reserved window for {row['path']}")
+            script_timeout = int(self.manifest.get("per_script_timeout_secs") or 0)
+            if script_timeout > 0 and attempt.started_mono + script_timeout < attempt.deadline_mono:
+                attempt.deadline_mono = attempt.started_mono + script_timeout
+                attempt.budget_deadline_derived = False
+                attempt.script_timeout_derived = True
             row["attempt_count"] = 1
             self.doc["summary"]["attempted"] += 1
             try:
@@ -1448,7 +1470,7 @@ class LaneExecutor:
                 attempt.line_prefix.clear()
                 attempt.line_has_content = False
                 continue
-            if len(attempt.line_prefix) < 5:
+            if len(attempt.line_prefix) < FIRST_LINE_BYTES:
                 attempt.line_prefix.append(byte)
             if byte not in b" \t\r\v\f":
                 attempt.line_has_content = True
@@ -1623,16 +1645,23 @@ class LaneExecutor:
                 result, public_exit = "passed", 0
             else:
                 result, public_exit = "failed", test_exit
+            gate_skip = test_exit == 0 and attempt.first_meaningful_gate_skip
+            gate_skip_reason = ""
+            if gate_skip:
+                first_line = bytes(attempt.line_prefix)[len(b"skip:"):].decode("utf-8", errors="replace")
+                gate_skip_reason = first_line.replace("\t", " ").strip()
             attempt.row.update({
                 "duration_ms": duration_ms,
                 "exit": public_exit,
-                "gate_skip": test_exit == 0 and attempt.first_meaningful_gate_skip,
+                "gate_skip": gate_skip,
+                "gate_skip_reason": gate_skip_reason,
                 "required_gate_skip_seen": required_skip,
                 "duration_budget_exceeded": exceeded,
                 "output_tail": bytes(attempt.tail).decode("utf-8", errors="replace"),
                 "terminal": event(
                     "terminal", result=result, exit=public_exit, test_exit=test_exit,
                     attempted=True, quiescent=quiet, survivors=survivors,
+                    per_script_timeout=cause == "deadline" and attempt.script_timeout_derived,
                 ),
             })
         attempt.row["events"].append(event("terminal", result=result, exit=public_exit))
@@ -1763,9 +1792,10 @@ class LaneExecutor:
         jobs = max(1, int(self.manifest["jobs"]))
         if len(self.active) >= jobs:
             return None
-        if row.get("phase") == "serial" and self.active:
-            return None
-        if any(active.row.get("phase") == "serial" for active in self.active.values()):
+        if self.active and (
+            row.get("phase") == "serial"
+            or any(active.row.get("phase") != row.get("phase") for active in self.active.values())
+        ):
             return None
         return pending.pop(0)
 

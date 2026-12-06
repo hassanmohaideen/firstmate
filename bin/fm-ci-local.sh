@@ -8,7 +8,8 @@
 # (.github/workflows/ci.yml). That runner is a VM image, not a published
 # container, so this script uses the same OS release and architecture as its
 # container base: ubuntu:24.04 on linux/amd64 (emulated on Apple Silicon).
-# Inside it, it installs the same pinned tools CI installs - ShellCheck through
+# Inside it, it installs the interpreters the suites need (python3, ruby) and
+# the same pinned tools CI installs - ShellCheck through
 # bin/fm-install-shellcheck.sh and tasks-axi from npm - then runs
 # bin/fm-test-run.sh with the given arguments from this checkout.
 #
@@ -53,7 +54,7 @@ GIT_COMMON=$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)" && pwd)
 
 printf '%s\n' \
   "FROM $BASE_IMAGE" \
-  "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bash ca-certificates curl git jq nodejs npm procps python3 tmux xz-utils && rm -rf /var/lib/apt/lists/*" |
+  "RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends bash ca-certificates curl git jq nodejs npm procps python3 ruby tmux xz-utils && rm -rf /var/lib/apt/lists/*" |
   "$DOCKER" build --platform "$PLATFORM" -t "$TAG" -
 
 mounts=(-v "$ROOT:$ROOT")

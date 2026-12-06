@@ -1,15 +1,16 @@
 // Firstmate's home-persistent Pi transcript presentation toggle.
 //
-// Verified against Pi 0.81.1 and 0.82.0, which expose built-in ToolDefinitions, per-slot
+// Verified against Pi 0.81.1, 0.82.0, and 0.84.4, which expose built-in ToolDefinitions, per-slot
 // renderers, renderShell: "self", session_start replacement reasons, agent_start and
 // agent_settled, ExtensionUIContext.setToolsExpanded(), setWorkingVisible(), setWidget()
 // with a disposable component factory, and setHiddenThinkingLabel().
-// ./lib/fm-calm-working-ship.ts owns the animated working presentation this file
+// `config/calm-ship` selects whether ./lib/fm-calm-working-ship.ts or
+// ./lib/fm-calm-working-spaceship.ts owns the animated working presentation this file
 // installs. The focused tests pin those assumptions but never reject a
-// newer Pi solely for its version. The collapsed-thinking and operational-user
-// presentation adapters probe the exact API they patch and degrade independently with a
-// diagnostic (see installCalmPresentationAdapter below) if a future Pi removes it; Pi
-// still exposes no global renderer for arbitrary built-in or custom rows.
+// newer Pi solely for its version. The collapsed-thinking, operational-user, and
+// queued-operational presentation adapters probe the exact API they patch and degrade
+// independently with a diagnostic (see installCalmPresentationAdapter below) if a future
+// Pi removes it; Pi still exposes no global renderer for arbitrary built-in or custom rows.
 // docs/configuration.md owns the home-local Calm preference contract.
 //
 // Pi has one first-registration-wins ToolDefinition per tool name, with no merge or
@@ -45,15 +46,25 @@ import {
   createReadToolDefinition,
   createWriteToolDefinition,
 } from "@earendil-works/pi-coding-agent";
-import { Box, Container, getKeybindings, type Component } from "@earendil-works/pi-tui";
+import { Box, Container, getKeybindings, type Component, type TUI } from "@earendil-works/pi-tui";
 import type { TSchema } from "typebox";
 import { installCalmAssistantLayout } from "./lib/fm-calm-assistant-layout.ts";
 import { installCalmOperationalUserLayout } from "./lib/fm-calm-operational-user-layout.ts";
 import {
+  installCalmPendingOperationalLayout,
+  refreshCalmPendingOperationalRows,
+} from "./lib/fm-calm-pending-operational-layout.ts";
+import {
   CALM_WORKING_SHIP_WIDGET_KEY,
   createCalmWorkingShipAnimation,
   createCalmWorkingShipWidget,
+  type CalmWorkingShipAnimation,
 } from "./lib/fm-calm-working-ship.ts";
+import {
+  createCalmWorkingSpaceshipAnimation,
+  createCalmWorkingSpaceshipWidget,
+  type CalmWorkingSpaceshipAnimation,
+} from "./lib/fm-calm-working-spaceship.ts";
 import {
   calmPresentationHides,
   calmPresentationIsActive,
@@ -120,51 +131,125 @@ function installCalmPresentationAdapter(name: string, install: () => void): void
 }
 
 export default function (pi: ExtensionAPI) {
+  if (process.env.FM_TASK_ID) return;
   installCalmPresentationAdapter("collapsed-thinking", installCalmAssistantLayout);
   installCalmPresentationAdapter("operational-user-row", installCalmOperationalUserLayout);
+  installCalmPresentationAdapter("queued-operational-row", installCalmPendingOperationalLayout);
 
   let exportRendering = false;
   let removeTerminalInputHandler: (() => void) | undefined;
   // One logical agent run, tracked from agent_start through agent_settled rather than
-  // from turns or tool calls, so the boat never flickers between tool calls, automatic
-  // continuations, retries, or compaction that stay inside the same run.
+  // from turns or tool calls, so the working presentation never flickers between tool
+  // calls, automatic continuations, retries, or compaction that stay inside the same
+  // run.
   let agentRunActive = false;
-  let workingShipShown = false;
-  // One animation instance per extension lifetime. Hiding the working widget freezes
-  // this state; the next working period resumes it. session_start resets it so a fresh
-  // Pi session starts at the normal initial position. Never module-global.
-  const workingShipAnimation = createCalmWorkingShipAnimation();
+  let workingShown = false;
+  let workingWidgetDisposed = false;
 
-  // Single owner of Calm's working-row presentation choice. The widget is only created
+  const fmHome = process.env.FM_HOME || process.env.FM_ROOT_OVERRIDE || root;
+  const configDirectory = process.env.FM_CONFIG_OVERRIDE || resolve(fmHome, "config");
+  const calmPreferencePath = resolve(configDirectory, "calm");
+  // The selectable working-presentation variant, resolved from the same home and
+  // FM_CONFIG_OVERRIDE rules as config/calm and re-read wherever that preference is
+  // re-read. Anything other than "spaceship", including an absent file, keeps the
+  // boat, which stays the default.
+  const calmShipPath = resolve(configDirectory, "calm-ship");
+  const loadCalmShipSelection = (): "boat" | "spaceship" => {
+    let stored: string;
+    try {
+      stored = readFileSync(calmShipPath, "utf8").trim();
+    } catch {
+      return "boat";
+    }
+    return stored === "spaceship" ? "spaceship" : "boat";
+  };
+
+  type WorkingPresentation = {
+    kind: "boat" | "spaceship";
+    animation: CalmWorkingShipAnimation | CalmWorkingSpaceshipAnimation;
+    createWidget(tui: TUI): Component & { dispose(): void };
+    // Ambient presentations carry the run signal as their mode instead of their
+    // visibility; the boat has no such mode because it exists only during a run.
+    setWorking?: (working: boolean) => void;
+  };
+  // One working presentation and one animation instance per extension lifetime.
+  // Hiding the working widget freezes this state; the next working period resumes it.
+  // session_start resets it so a fresh Pi session starts at the normal initial pose.
+  // Never module-global.
+  const createWorkingPresentation = (kind: "boat" | "spaceship"): WorkingPresentation => {
+    if (kind === "spaceship") {
+      const animation = createCalmWorkingSpaceshipAnimation();
+      return {
+        kind,
+        animation,
+        createWidget: (tui) => createCalmWorkingSpaceshipWidget(tui, animation),
+        setWorking: (active) => animation.setWorking(active),
+      };
+    }
+    const animation = createCalmWorkingShipAnimation();
+    return { kind, animation, createWidget: (tui) => createCalmWorkingShipWidget(tui, animation) };
+  };
+  let working = createWorkingPresentation(loadCalmShipSelection());
+
+  // Removes the installed presentation and restores Pi's stock working row. A widget
+  // another extension took over is left alone: its disposal is what recorded that.
+  const clearWorkingPresentation = (ui: ExtensionUIContext): void => {
+    if (!workingShown) return;
+    if (!workingWidgetDisposed) ui.setWidget(CALM_WORKING_SHIP_WIDGET_KEY, undefined);
+    workingShown = false;
+    ui.setWorkingVisible(true);
+  };
+
+  // Single owner of Calm's working-row presentation choice, installing whichever
+  // variant config/calm-ship selected under the one working-row slot shared with
+  // standalone Pi Calm: the dispose signal prevents turning Firstmate Calm off from
+  // clearing a widget that the other extension installed. The widget is only created
   // or removed on a real transition, so repeated starts cannot duplicate its timer.
   const applyWorkingPresentation = (
     ui: ExtensionUIContext,
     forceStockVisibility = false,
   ): void => {
-    const showShip = agentRunActive && calmPresentationIsActive();
-    if (showShip !== workingShipShown) {
-      workingShipShown = showShip;
-      ui.setWidget(
-        CALM_WORKING_SHIP_WIDGET_KEY,
-        showShip
-          ? (tui) => createCalmWorkingShipWidget(tui, workingShipAnimation)
-          : undefined,
-      );
-      ui.setWorkingVisible(!showShip);
-    } else if (forceStockVisibility && !showShip) {
+    // Two lifetimes meet here. The boat is a working row: it exists only while one
+    // logical agent run is under way. The spaceship is ambient: it is present the whole
+    // time Calm is active, and the same run signal drives its mode instead of its
+    // visibility. Either way Pi's stock working row is replaced only while one is shown.
+    const showWorking =
+      calmPresentationIsActive() && (working.kind === "spaceship" || agentRunActive);
+    if (showWorking !== workingShown) {
+      workingShown = showWorking;
+      if (showWorking) {
+        ui.setWidget(CALM_WORKING_SHIP_WIDGET_KEY, (tui) => {
+          workingWidgetDisposed = false;
+          const widget = working.createWidget(tui);
+          const dispose = widget.dispose;
+          widget.dispose = () => {
+            workingWidgetDisposed = true;
+            dispose();
+          };
+          return widget;
+        });
+        ui.setWorkingVisible(false);
+      } else if (!workingWidgetDisposed) {
+        ui.setWidget(CALM_WORKING_SHIP_WIDGET_KEY, undefined);
+        ui.setWorkingVisible(true);
+      }
+    } else if (forceStockVisibility && !showWorking && !workingWidgetDisposed) {
       ui.setWorkingVisible(true);
     }
+    // Warp while the run is thinking, drift back to the resting pose when it settles.
+    if (showWorking) working.setWorking?.(agentRunActive);
   };
-
-  const fmHome = process.env.FM_HOME || process.env.FM_ROOT_OVERRIDE || root;
-  const configDirectory = process.env.FM_CONFIG_OVERRIDE || resolve(fmHome, "config");
-  const calmPreferencePath = resolve(configDirectory, "calm");
+  // "max" is the legacy value written by the removed third presentation level, whose
+  // behavior is now ordinary Calm; a home upgraded from it restores as on rather than
+  // dropping to off. docs/configuration.md owns the persisted value schema.
   const loadCalmPreference = (): boolean => {
+    let stored: string;
     try {
-      return readFileSync(calmPreferencePath, "utf8").trim() === "on";
+      stored = readFileSync(calmPreferencePath, "utf8").trim();
     } catch {
       return false;
     }
+    return stored === "on" || stored === "max";
   };
   const persistCalmPreference = (active: boolean): void => {
     mkdirSync(dirname(calmPreferencePath), { recursive: true });
@@ -189,6 +274,22 @@ export default function (pi: ExtensionAPI) {
   };
 
   registerFirstmateSyntheticPresentation(pi);
+
+  // Every on-screen tool row Calm currently presents, keyed by the row-local state Pi
+  // hands its render slots, so Calm can repaint exactly those rows without touching
+  // Pi's transcript. Pi can re-render a row at any time - the built-in edit row
+  // invalidates itself once its diff is ready - so a row can be redrawn during the
+  // window where /export forces stock rendering and keep that stock content
+  // afterwards. Rows Pi's exporter renders are excluded: those use throwaway state
+  // and never appear on screen. Cleared per session lifetime, which rebuilds the rows.
+  const calmToolRowRepaints = new Map<object, () => void>();
+  const rememberCalmToolRow = (state: object, invalidate: unknown): void => {
+    if (exportRendering || typeof invalidate !== "function") return;
+    calmToolRowRepaints.set(state, invalidate as () => void);
+  };
+  const repaintCalmToolRows = (): void => {
+    for (const invalidate of calmToolRowRepaints.values()) invalidate();
+  };
 
   function wrapBuiltIn<TParams extends TSchema, TDetails, TState>(
     factory: DefinitionFactory<TParams, TDetails, TState>,
@@ -257,6 +358,7 @@ export default function (pi: ExtensionAPI) {
         theme: RenderTheme<TParams, TDetails, TState>,
         context: RenderContext<TParams, TDetails, TState>,
       ) {
+        rememberCalmToolRow(context.state as object, context.invalidate);
         if (exportRendering) return originalRenderCall(args, theme, context);
         if (calmPresentationHides("assistant-tool-call")) return new Container();
         if (originalSelfShell) return originalRenderCall(args, theme, context);
@@ -275,6 +377,7 @@ export default function (pi: ExtensionAPI) {
         theme: RenderTheme<TParams, TDetails, TState>,
         context: RenderContext<TParams, TDetails, TState>,
       ) {
+        rememberCalmToolRow(context.state as object, context.invalidate);
         if (exportRendering) return originalRenderResult(result, options, theme, context);
         if (calmPresentationHides("tool-result")) return new Container();
         if (originalSelfShell) return originalRenderResult(result, options, theme, context);
@@ -387,20 +490,28 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_start", (_event, ctx) => {
     reportBuiltInLosses();
+    calmToolRowRepaints.clear();
     exportRendering = false;
     setCalmPresentation(loadCalmPreference());
     setCalmStockExportRendering(false);
     publishPresentationState();
     agentRunActive = false;
-    workingShipShown = false;
-    // A genuine new session lifetime starts the boat at the normal initial position.
-    workingShipAnimation.reset();
+    // A genuine new session lifetime starts the working presentation at its normal
+    // initial pose, and re-reads which variant config/calm-ship selects. The previous
+    // session's presentation is cleared first, so an ambient spaceship that outlived it
+    // cannot be left orphaned when the new session starts with Calm off or a different
+    // variant selected.
+    clearWorkingPresentation(ctx.ui);
+    const selectedKind = loadCalmShipSelection();
+    if (selectedKind !== working.kind) working = createWorkingPresentation(selectedKind);
+    working.animation.reset();
+    workingShown = false;
     applyWorkingPresentation(ctx.ui, true);
     ctx.ui.setHiddenThinkingLabel(calmPresentationIsActive() ? "" : undefined);
     ctx.ui.setStatus("firstmate-calm", undefined);
     removeTerminalInputHandler?.();
     removeTerminalInputHandler = ctx.ui.onTerminalInput((data) => {
-      if (!getKeybindings().matches(data, "tui.input.submit")) return;
+      if (!getKeybindings().matches(data, "tui.input.submit")) return undefined;
 
       const input = ctx.ui.getEditorText().trim();
       if (
@@ -408,7 +519,7 @@ export default function (pi: ExtensionAPI) {
         input !== "/export" &&
         !input.startsWith("/export ")
       ) {
-        return;
+        return undefined;
       }
 
       exportRendering = true;
@@ -418,10 +529,19 @@ export default function (pi: ExtensionAPI) {
         exportRendering = false;
         setCalmStockExportRendering(false);
         publishPresentationState();
-        const expanded = ctx.ui.getToolsExpanded();
-        ctx.ui.setToolsExpanded(!expanded);
-        ctx.ui.setToolsExpanded(expanded);
+        // Repaint the rows Calm presents, never the whole transcript. Pi's export
+        // prints "Session exported to: <path>" immediately before this runs, and
+        // since Pi 0.83.0 setToolsExpanded() emits its own status line; consecutive
+        // status lines coalesce, so a tools-expanded round-trip here silently
+        // overwrote the confirmation and left the captain no record of where their
+        // export landed. Invalidating the rows individually repaints the same
+        // content with no status line of its own, and setStatus adds the redraw the
+        // rows that consult Calm live in render(), such as operational user rows,
+        // need without appending anything to the transcript.
+        repaintCalmToolRows();
+        ctx.ui.setStatus("firstmate-calm", undefined);
       }, 0);
+      return undefined;
     });
   });
 
@@ -438,6 +558,12 @@ export default function (pi: ExtensionAPI) {
 
   pi.on("session_shutdown", (_event, ctx) => {
     agentRunActive = false;
+    // An ambient spaceship belongs to the session, so shutdown ends it outright; the
+    // boat's own apply already removes it because its run has ended.
+    if (working.kind === "spaceship") {
+      clearWorkingPresentation(ctx.ui);
+      return;
+    }
     applyWorkingPresentation(ctx.ui);
   });
 
@@ -450,8 +576,11 @@ export default function (pi: ExtensionAPI) {
       if (active) activateBuiltInsIfNeeded(ctx.ui);
       publishPresentationState();
       applyWorkingPresentation(ctx.ui, true);
+      // Pi re-runs every assistant row's layout from this call even when the label is
+      // unchanged, which is what makes a toggle apply to rows already on screen.
       ctx.ui.setHiddenThinkingLabel(active ? "" : undefined);
       ctx.ui.setStatus("firstmate-calm", undefined);
+      refreshCalmPendingOperationalRows();
 
       const expanded = ctx.ui.getToolsExpanded();
       ctx.ui.setToolsExpanded(!expanded);
