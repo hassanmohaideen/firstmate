@@ -1,0 +1,18 @@
+=== [base] fm-spawn.sh lane-tcgtcgtcg on tcgtcgtcg (user/operator lab home; tmux shim exits 1 at launch) ===
+error: spawn refused for lane-tcgtcgtcg: this home runs as firstmate user/operator and holds no publication authority for github.com/tcg-tech-boys/tcgtcgtcg
+error: to let this home publish to github.com/tcg-tech-boys/tcgtcgtcg, write 'maintainer github.com/tcg-tech-boys/tcgtcgtcg' into /private/var/folders/q_/h8r28klx51ncbw0j19xqy7kh0000gn/T/fm-lab.KGh2eE/spawnhome-base-tcgtcgtcg/config/firstmate-role (docs/configuration.md "Firstmate role"), or pass --upstream-consent github.com/tcg-tech-boys/tcgtcgtcg for this one task with the captain's explicit ap
+  -> exit=1; 'spawn refused' present: YES; meta written: no
+=== [base] fm-spawn.sh lane-fm-clone on fm-clone (user/operator lab home; tmux shim exits 1 at launch) ===
+error: spawn refused for lane-fm-clone: this home runs as firstmate user/operator and holds no publication authority for github.com/hassanmohaideen/firstmate
+error: to let this home publish to github.com/hassanmohaideen/firstmate, write 'maintainer github.com/hassanmohaideen/firstmate' into /private/var/folders/q_/h8r28klx51ncbw0j19xqy7kh0000gn/T/fm-lab.KGh2eE/spawnhome-base-fm-clone/config/firstmate-role (docs/configuration.md "Firstmate role"), or pass --upstream-consent github.com/hassanmohaideen/firstmate for this one task with the captain's explic
+  -> exit=1; 'spawn refused' present: YES; meta written: no
+=== [target] fm-spawn.sh lane-tcgtcgtcg on tcgtcgtcg (user/operator lab home; tmux shim exits 1 at launch) ===
+  -> exit=1; 'spawn refused' present: no; meta written: no
+=== [target] fm-spawn.sh lane-fm-clone on fm-clone (user/operator lab home; tmux shim exits 1 at launch) ===
+error: spawn refused for lane-fm-clone: this home runs as firstmate user/operator and holds no publication authority for github.com/hassanmohaideen/firstmate
+error: to let this home publish to github.com/hassanmohaideen/firstmate, write 'maintainer github.com/hassanmohaideen/firstmate' into /private/var/folders/q_/h8r28klx51ncbw0j19xqy7kh0000gn/T/fm-lab.KGh2eE/spawnhome-target-fm-clone/config/firstmate-role (docs/configuration.md "Firstmate role"), or pass --upstream-consent github.com/hassanmohaideen/firstmate for this one task with the captain's expl
+  -> exit=1; 'spawn refused' present: YES; meta written: no
+=== [target] fm-spawn.sh lane-tcgtcgtcg bash -x excerpt: gate result and the next refusal ===
++ gate_rc=2
++ echo 'error: task lane-tcgtcgtcg has no backlog item in this home, so dispatching it would leave a worker no record owns; add it first (bin/fm-tasks-axi.sh add lane-tcgtcgtcg '\''<title>'\'' --kind ship) and re-run'
++ exit 1

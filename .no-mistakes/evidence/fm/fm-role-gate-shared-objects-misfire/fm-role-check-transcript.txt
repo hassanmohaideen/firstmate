@@ -1,0 +1,17 @@
+firstmate root commit(s): ccdea30b8c89e5725695e35c54b414e5b3509b5d 
+tcg alternates: ~/.no-mistakes/repos/0bd32e0d1ed9.git/objects
+fatal: Not a valid object name ccdea30b8c89e5725695e35c54b414e5b3509b5d ^{commit}
+tcg cat-file -e ccdea30b8c89e5725695e35c54b414e5b3509b5d : 
+tcg is-ancestor of HEAD: no
+[base] check tcgtcgtcg: rc=1 :: refused: this home runs as firstmate user/operator and holds no publication authority for github.com/tcg-tech-boys/tcgtcgtcg
+[target] check tcgtcgtcg: rc=2 :: not a self-repository task
+[base] check fm-clone: rc=1 :: refused: this home runs as firstmate user/operator and holds no publication authority for github.com/hassanmohaideen/firstmate
+[target] check fm-clone: rc=1 :: refused: this home runs as firstmate user/operator and holds no publication authority for github.com/hassanmohaideen/firstmate
+[base] check fm-orphan: rc=1 :: refused: this home runs as firstmate user/operator and holds no publication authority for github.com/hassanmohaideen/firstmate
+[target] check fm-orphan: rc=1 :: refused: this home runs as firstmate user/operator and holds no publication authority for github.com/hassanmohaideen/firstmate
+[base] check 01M94YMPV7DCCPZX8488F4K9GP: rc=1 :: refused: this home runs as firstmate user/operator and holds no publication authority for github.com/owner/repo
+[target] check 01M94YMPV7DCCPZX8488F4K9GP: rc=1 :: refused: this home runs as firstmate user/operator and holds no publication authority for github.com/owner/repo
+[target] check fm-clone with consent: rc=0 :: authorized: task consent for github.com/hassanmohaideen/firstmate
+[corrected header] tcg cat-file -e ccdea30b8c89e5725695e35c54b414e5b3509b5d^{commit}: readable-via-alternates
+[corrected header] tcg merge-base --is-ancestor ccdea30b8c89e5725695e35c54b414e5b3509b5d HEAD: no
+[corrected header] tcg own roots: ac6921f136dc88a4b9cd16d201a2962940fe863e

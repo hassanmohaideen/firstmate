@@ -1,0 +1,2 @@
+ok - fm-role.sh report: malformed, unknown, and unsafe input fails closed
+not ok - a root commit readable only through alternates is not lineage (got: refused: this home runs as firstmate user/operator and holds no publication authority for github.com/someone/elseware): expected exit 2, got 1
