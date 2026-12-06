@@ -244,15 +244,30 @@ case "$cmd ${1:-}" in
     # respond-hold blocks the client before it delivers its response until the
     # fixture writes a line to that FIFO.
     if [ -p "$state/respond-hold" ]; then IFS= read -r _ < "$state/respond-hold" || true; fi
-    action= ids= step=review
+    action= ids= ignore= step=review
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --action) action=$2; shift ;;
         --findings) ids=$2; shift ;;
+        --ignore) ignore=$2; shift ;;
         --step) step=$2; shift ;;
       esac
       shift
     done
+    # no-mistakes v1.90.0+ refuses a fix unless every finding the gate shows,
+    # informational no-op findings included, is in --findings or --ignore, with
+    # the v1.106.1 error shape and usage exit status. legacy-partial-fix models
+    # an earlier no-mistakes that silently declined omitted findings.
+    if [ "$action" = fix ] && [ ! -f "$state/legacy-partial-fix" ]; then
+      if [ "$step" = review ]; then shown=$(jq -c '.[-1].findings // []' "$state/rounds")
+      else shown=$(jq -c --arg s "$step" '.[$s].rounds[-1].findings // []' "$state/gates"); fi
+      missing=$(jq -rn --argjson shown "$shown" --arg listed "$ids,$ignore" \
+        '[$shown[].id] - ($listed | split(",")) | join(",")')
+      if [ -n "$missing" ]; then
+        printf 'error: "%s not addressed: list them in --findings or --ignore"\n' "$missing"
+        exit 2
+      fi
+    fi
     if [ "$step" != review ]; then
       gate_respond "$step" "$action" "$ids"
       printf '1\n' > "$state/phase"
@@ -560,6 +575,12 @@ test_pr11_partial_fix_reproduction_and_proven_path() {
   d=$(new_case pr11-unsafe-baseline)
   set_round "$d" "$mechanical" "$decision"
   set_next "$d"
+  # no-mistakes v1.90.0+ itself refuses this omission; PR #11 predates that.
+  (cd "$d" && FM_FAKE_NM_STATE="$d/fake-state" PATH="$d/fakebin:$PATH" \
+    no-mistakes axi respond --step review --action fix --findings mechanical >/dev/null) \
+    && fail "the current no-mistakes surface accepted a fix that silently omitted a finding"
+  : > "$d/fake-state/legacy-partial-fix"
+  printf '[]\n' > "$d/fake-state/calls"
   (cd "$d" && FM_FAKE_NM_STATE="$d/fake-state" PATH="$d/fakebin:$PATH" \
     no-mistakes axi respond --step review --action fix --findings mechanical >/dev/null) \
     || fail "unsafe baseline partial response did not reproduce"
@@ -2153,6 +2174,71 @@ test_pending_gate_refuses_and_daemon_rounds_need_nothing() {
   pass "an open gate refuses readiness while rounds no-mistakes resolved itself need no disposition"
 }
 
+test_fix_declines_informational_findings_for_v1106() {
+  local d out call
+  d=$(new_case noop-ignore)
+  set_round "$d" "$(finding real-1 ask-user 'actionable')" "$(finding info-1 no-op 'informational only')"
+  set_next "$d"
+  out=$(run_driver "$d" respond --fix real-1 2>&1) \
+    || fail "a fix at a gate that also shows an informational finding did not land: $out"
+  call=$(jq -r '.[0]' "$d/fake-state/calls")
+  assert_contains "$call" '--findings real-1 --ignore info-1' "the fix did not decline the informational finding"
+  assert_contains "$out" 'action=fix findings=real-1' "the fix was not recorded"
+
+  d=$(new_gate_case ci-noop-ignore ci awaiting_approval \
+    "[{\"findings\":[$(ci_finding ci-1),{\"id\":\"ci-note\",\"severity\":\"info\",\"description\":\"advisory\",\"action\":\"no-op\"}]}]" null)
+  out=$(run_driver "$d" respond --fix ci-1 2>&1) || fail "a CI fix beside an informational finding did not land: $out"
+  assert_contains "$(jq -r '.[0]' "$d/fake-state/calls")" '--step ci --action fix --findings ci-1 --ignore ci-note' \
+    "the CI fix did not decline the informational finding"
+  pass "a guarded fix declines every informational finding the way no-mistakes v1.106.1 requires"
+}
+
+test_abbreviated_unreferenced_isolated_head_is_imported() {
+  local d store bare tree h0 h1 short out rc
+  d=$(new_case iso-short)
+  set_round "$d" "$(finding iso ask-user)"
+  store="$d/nm-repos"
+  bare="$store/5ca1ab1e0000.git"
+  mkdir -p "$store"
+  git clone --bare -q "$d" "$bare"
+  tree=$(git -C "$d" rev-parse 'HEAD^{tree}')
+  h0=$(git -C "$d" rev-parse HEAD)
+  # A rebased pipeline head no ref in the store contains, reported abbreviated
+  # as v1.106.1 axi status prints it.
+  h1=$(git -C "$bare" commit-tree "$tree" -p "$h0" -m 'rebased pipeline head')
+  [ -z "$(git -C "$bare" for-each-ref --contains "$h1")" ] || fail "the fixture head is unexpectedly referenced"
+  short=$(printf '%s' "$h1" | cut -c1-8)
+  printf '%s\n' "$short" > "$d/fake-state/status-head"
+  out=$(FM_NM_REPOS_DIR="$store" run_driver "$d" respond --approve iso 2>&1); rc=$?
+  [ "$rc" -eq 0 ] || fail "an abbreviated unreferenced pipeline head was not imported: $out"
+  git -C "$d" rev-parse --verify --quiet "${h1}^{commit}" >/dev/null 2>&1 \
+    || fail "the guard did not import the abbreviated pipeline head"
+  [ "$(git -C "$d" rev-parse HEAD)" = "$h0" ] || fail "the import moved the local branch"
+  pass "an abbreviated, unreferenced pipeline head is imported by its full name"
+}
+
+test_ci_fix_surviving_into_answered_round_reaches_ready() {
+  local d out tmp gates
+  d=$(new_gate_case ci-repeat ci awaiting_approval "[{\"findings\":[$(ci_finding ci-1)]}]" \
+    "{\"findings\":[$(ci_finding ci-1)]}")
+  out=$(run_driver "$d" respond --fix ci-1 2>&1) \
+    || fail "a CI fix whose identical finding repeats in the next round was refused: $out"
+  assert_contains "$out" 'round=1 action=fix findings=ci-1 step=ci' "the round-one CI fix was not recorded"
+  [ "$(jq -r '.runs[0].rounds[0].dispositions[0].state' "$(gate_ledger "$d" ci)")" = survived_unchanged ] \
+    || fail "the repeated CI finding was not recorded as surviving its fix"
+  assert_contains "$out" 'answer the identical finding in the next ci round' \
+    "the surviving CI fix did not say how it becomes accounted"
+
+  # Round two is answered through the guard, and its fix round passes.
+  gates="$d/fake-state/gates"; tmp="$gates.tmp"
+  jq '.ci.next = null' "$gates" > "$tmp" && mv "$tmp" "$gates"
+  out=$(run_driver "$d" respond --fix ci-1 2>&1) || fail "the round-two CI fix was refused: $out"
+  assert_contains "$out" 'round=2 action=fix findings=ci-1 step=ci' "the round-two CI fix was not recorded"
+  out=$(run_driver "$d" audit-ready 2>&1) || fail "a CI fix answered again and then green did not audit ready: $out"
+  assert_contains "$out" 'ready: https://github.com/example/repo/pull/11' "repeated-CI readiness omitted the PR"
+  pass "a CI fix that survives into a round answered through the guard reaches readiness once green"
+}
+
 # Every response and readiness decision reads the no-mistakes state store, so the
 # fixture store needs sqlite3. It is present on every supported target (macOS,
 # Linux CI, and any host running no-mistakes, itself a sqlite app); without it
@@ -2190,6 +2276,9 @@ test_gate_selection_refuses_foreign_ids_partial_sets_and_questions
 test_unguarded_or_ambiguous_parked_gates_refuse
 test_direct_gate_response_refuses_readiness
 test_pending_gate_refuses_and_daemon_rounds_need_nothing
+test_fix_declines_informational_findings_for_v1106
+test_abbreviated_unreferenced_isolated_head_is_imported
+test_ci_fix_surviving_into_answered_round_reaches_ready
 test_pipeline_owned_rebased_head_is_accepted
 test_pipeline_owned_rebase_refusals_are_preserved
 test_fix_review_gate_accepts_responses

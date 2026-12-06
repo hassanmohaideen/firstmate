@@ -46,7 +46,9 @@
 # The pipeline validates in an isolated per-run repository, so the authoritative
 # head reported by axi status can be a fix commit this worktree never fetched.
 # Before verifying run context, the guard makes that head resolvable locally by
-# importing the missing objects READ-ONLY from the no-mistakes per-run object
+# importing the missing objects READ-ONLY, by the head's full object name resolved
+# in that store (axi status prints an abbreviated head, and git fetches an
+# unreferenced commit only by its full name), from the no-mistakes per-run object
 # store (~/.no-mistakes/repos/<hash>.git, overridable with FM_NM_REPOS_DIR) into
 # this worktree's object database. It never writes to that store, never moves a
 # local branch, and never contacts the network; if the head cannot be resolved
@@ -76,6 +78,10 @@
 #   - each non-review step has its own ledger and receipts (paths below);
 #   - the stale-head coverage rule is review-only, because later pipeline
 #     commits are covered by review, not by document or ci;
+#   - a non-review fix whose identical finding survives into the next round
+#     (ci IDs and descriptions repeat every round) stops blocking readiness once
+#     that next-round finding carries its own landed guarded disposition or that
+#     round resolved as daemon; a surviving review fix always refuses;
 #   - a non-review round closed by no-mistakes itself with no recorded decision
 #     (for example a ci auto-fix or a re-run check) resolves as daemon and needs
 #     no disposition, while every round resolved by a human decision must be
@@ -84,10 +90,13 @@
 # It invokes the underlying whole-step response only after every finding in the
 # current round of the parked step has one explicit, uniform choice:
 #   --fix     -> no-mistakes axi respond --step <step> --action fix --findings ...
+#                [--ignore <the round's informational no-op IDs>]
 #   --approve -> no-mistakes axi respond --step <step> --action approve
 #   --reject  -> no-mistakes axi respond --step <step> --action skip
-# --fix lists every current finding, which satisfies no-mistakes' requirement
-# that each shown finding appear in --findings or --ignore.
+# no-mistakes (v1.90.0+) refuses a fix unless every finding the gate shows,
+# informational no-op findings included, is in --findings or --ignore, so --fix
+# names every current actionable finding and declines every no-op one; approve
+# and skip take no finding list.
 # A partial set, duplicate ID, unknown ID, or mixed choice is refused before the
 # underlying response command and before any ledger write.
 #
@@ -463,13 +472,14 @@ capture_step_model() {
       # Informational findings (action "no-op") never gate a review and require no
       # disposition; drop them so a round holds only actionable findings.
       def actionable: .findings = [(.findings // [])[] | select(.action != "no-op")];
+      def noop_ids($result): [($result.findings // [])[] | select(.action == "no-op") | .id];
       (split("\n") | map(outer_decode)) as $lines
       | ([range(0; $lines | length) as $i
           | ($lines[$i] | review_object) as $candidate
           | select(($candidate | type) == "object"
                    and ($candidate | has("findings"))
                    and (($candidate.findings | type) == "array"))
-          | {line: $i, result: ($candidate | actionable)}]) as $events
+          | {line: $i, result: ($candidate | actionable), noop_ids: noop_ids($candidate)}]) as $events
       | {
           run: {id: $id, branch: $branch, head: $head},
           rounds: [range(0; $events | length) as $n
@@ -477,6 +487,7 @@ capture_step_model() {
             | (($events[$n + 1].line // ($lines | length))) as $next
             | {
                 result: $event.result,
+                noop_ids: $event.noop_ids,
                 fix_completed_after: any(
                   $lines[($event.line + 1):$next][]?;
                   type == "string" and startswith("committed agent fixes: no-mistakes(review):")
@@ -561,9 +572,11 @@ capture_review_model_from_state_store() {  # [any-status]
           run: {id: $id, branch: $branch, head: $head},
           rounds: [range(0; $rows | length) as $i
             | ((if $step == "review" then $rows[$i].findings_json else ($rows[$i].findings_json // "{}") end)
-                | fromjson | actionable) as $result
+                | fromjson) as $raw
+            | ($raw | actionable) as $result
             | {
                 result: $result,
+                noop_ids: [($raw.findings // [])[] | select(.action == "no-op") | .id],
                 fix_completed_after: (($i + 1) < ($rows | length)
                   and ((["auto_fix", "user_fix"] | index($rows[$i + 1].trigger_type)) != null))
               }]
@@ -578,19 +591,21 @@ import_public_head() {
   # worktree's object database via a local fetch; it never writes to that repo,
   # never moves a local branch, and never contacts the network. Returns 0 once the
   # head resolves locally, nonzero if it cannot be found in the worktree or store.
-  local head=$1 repo
+  local head=$1 repo full
   git rev-parse --verify --quiet "${head}^{commit}" >/dev/null 2>&1 && return 0
   [ -d "$NM_REPOS_DIR" ] || return 1
   for repo in "$NM_REPOS_DIR"/*.git; do
     [ -d "$repo" ] || continue
-    git --git-dir="$repo" cat-file -e "${head}^{commit}" 2>/dev/null || continue
+    # Resolve the possibly abbreviated status head to its full object name in this
+    # store first: git fetches an unreferenced commit only by its full name.
+    full=$(git --git-dir="$repo" rev-parse --verify --quiet "${head}^{commit}" 2>/dev/null) || continue
     # This per-run store holds the object. Import it without creating a local ref
     # or touching HEAD: fetch the exact commit (a reachable-SHA fetch over the
     # local protocol), falling back to the run branch that carries it.
     git -c protocol.file.allow=always \
         -c uploadpack.allowAnySHA1InWant=true \
         -c uploadpack.allowReachableSHA1InWant=true \
-        fetch --no-tags --no-write-fetch-head --quiet "$repo" "$head" 2>/dev/null || true
+        fetch --no-tags --no-write-fetch-head --quiet "$repo" "$full" 2>/dev/null || true
     git rev-parse --verify --quiet "${head}^{commit}" >/dev/null 2>&1 && return 0
     if [ -n "$CAPTURE_BRANCH" ] \
        && git --git-dir="$repo" show-ref --verify --quiet "refs/heads/$CAPTURE_BRANCH"; then
@@ -1132,7 +1147,11 @@ confirm_fix_round() {  # <round>; refreshes history so a re-review already prese
     | .dispositions[] | select(.state == "survived_unchanged")
     | "finding \(.finding_id) fix is survived_unchanged, not fixed_and_confirmed"
   ' "$LEDGER") || die "cannot verify completed fixes"
-  [ -z "$survived" ] || die "$survived"
+  if [ -n "$survived" ] && [ "$STEP" = review ]; then die "$survived"; fi
+  if [ -n "$survived" ]; then
+    printf '%s: %s; answer the identical finding in the next %s round through this guard (or let no-mistakes resolve that round) before readiness.\n' \
+      "$SCRIPT_NAME" "$(printf '%s' "$survived" | tr '\n' ';')" "$STEP" >&2
+  fi
   pending=$(jq -r --arg run "$CAPTURE_RUN_ID" --argjson round "$round" '
     [.runs[] | select(.id == $run) | .rounds[] | select(.round == $round)
      | .dispositions[] | select(.state == "requested")] | length
@@ -1204,7 +1223,7 @@ launch_response_client() {  # <round> <kind> <findings-csv> <instructions> <atte
   # waits, without contacting no-mistakes, until this attempt's receipt names its
   # PID, and exits without responding if this guard dies first or the
   # authorization does not arrive. It runs with the lock descriptor closed.
-  local round=$1 kind=$2 selected_csv=$3 instructions=$4 attempt=$5 receipt
+  local round=$1 kind=$2 selected_csv=$3 instructions=$4 attempt=$5 receipt noop_csv
   receipt=$(receipt_file "$round")
   command -v ps >/dev/null 2>&1 || die "ps is required to record the response client identity"
   DRIVE_LOG=$(mktemp "$STATE_DIR/.firstmate-review-drive.XXXXXX") \
@@ -1212,7 +1231,12 @@ launch_response_client() {  # <round> <kind> <findings-csv> <instructions> <atte
   set -- "$NM" axi respond --step "$STEP"
   case "$kind" in
     fix)
+      # no-mistakes v1.90.0+ refuses a fix unless every finding the gate shows is in
+      # --findings or --ignore, informational no-op findings included.
+      noop_csv=$(printf '%s' "$CAPTURE_MODEL" | jq -r '.rounds[-1].noop_ids // [] | join(",")') \
+        || die "cannot read the current informational findings"
       set -- "$@" --action fix --findings "$selected_csv"
+      [ -z "$noop_csv" ] || set -- "$@" --ignore "$noop_csv"
       [ -z "$instructions" ] || set -- "$@" --instructions "$instructions"
       ;;
     approve) set -- "$@" --action approve ;;
@@ -1509,11 +1533,20 @@ require_public_green_ci() {
   esac
 }
 
-audit_ledger_or_die() {  # <required-rounds-json|null>; audits the selected step's ledger
+audit_ledger_or_die() {  # <required-rounds-json|null> [daemon-rounds-json]; audits the selected step's ledger
   local errors
-  errors=$(jq -r --arg run "$CAPTURE_RUN_ID" --arg branch "$CAPTURE_BRANCH" --argjson required "$1" '
+  errors=$(jq -r --arg run "$CAPTURE_RUN_ID" --arg branch "$CAPTURE_BRANCH" --argjson required "$1" \
+    --argjson daemon "${2:-null}" '
     # required is null (every round, review) or the rounds that must be accounted.
     def required: . as $n | $required == null or ($required | index($n)) != null;
+    # daemon is null for review, whose survived fix always refuses. For a document
+    # or ci round it lists the rounds no-mistakes resolved itself: a survived fix is
+    # then accounted once its identical finding in the next round carries its own
+    # landed disposition or that next round resolved as daemon.
+    def survivor_accounted($rounds; $round; $finding):
+      $daemon != null
+      and ((($daemon | index($round + 1)) != null)
+        or any($rounds[] | select(.round == $round + 1) | .dispositions[]?; .finding == $finding));
     (.runs | map(select(.id == $run))) as $matches
     | if ($matches | length) != 1 then
         ["missing or duplicate ledger run for \($run)"]
@@ -1554,6 +1587,8 @@ audit_ledger_or_die() {  # <required-rounds-json|null>; audits the selected step
                   "round \($round.round) finding \($d.finding_id) has contradictory disposition kind \($d.kind)"
                 elif $d.kind == "fix" and $d.state == "requested" then
                   "round \($round.round) finding \($d.finding_id) was merely requested for fix and is unconfirmed"
+                elif $d.kind == "fix" and $d.state == "survived_unchanged"
+                  and survivor_accounted($r.rounds; $round.round; $d.finding) then empty
                 elif $d.kind == "fix" and $d.state == "survived_unchanged" then
                   "round \($round.round) finding \($d.finding_id) survived unchanged after its fix round"
                 elif $d.kind == "fix" and $d.state != "fixed_and_confirmed" then
@@ -1590,7 +1625,7 @@ audit_gate_step() {  # <document|ci>; readiness accounting for one non-review ga
   # landed guarded response; a round it closed itself needs nothing; an open gate
   # refuses. Reads the store READ-ONLY and writes this step's ledger only when a
   # guarded response for it already exists.
-  local rounds round required='[]' have_record=0
+  local rounds round required='[]' daemon='[]' have_record=0
   use_step "$1"
   rounds=$(sqlite3 -readonly -cmd '.timeout 2000' "$NM_STATE_DB" "
       SELECT COUNT(*) FROM step_rounds WHERE step_result_id = (
@@ -1617,7 +1652,7 @@ audit_gate_step() {  # <document|ci>; readiness accounting for one non-review ga
   while [ "$round" -le "$rounds" ]; do
     review_round_resolution "$round"
     case "$RESOLUTION" in
-      daemon) ;;
+      daemon) daemon=$(printf '%s' "$daemon" | jq -c --argjson round "$round" '. + [$round]') ;;
       pending) die "the $STEP gate of run $CAPTURE_RUN_ID round $round awaits a response; answer it through the guarded response path before readiness" ;;
       unknown:*) die "${RESOLUTION#unknown:}; the $STEP round $round of run $CAPTURE_RUN_ID cannot be verified" ;;
       *)
@@ -1629,7 +1664,7 @@ audit_gate_step() {  # <document|ci>; readiness accounting for one non-review ga
     round=$((round + 1))
   done
   [ -e "$LEDGER" ] || return 0
-  audit_ledger_or_die "$required"
+  audit_ledger_or_die "$required" "$daemon"
   verify_dispositions_against_resolution
 }
 
