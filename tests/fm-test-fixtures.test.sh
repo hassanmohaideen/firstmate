@@ -460,7 +460,43 @@ test_inherited_launcher_env_is_cleared() (
   pass "tests/lib.sh clears an inherited launcher environment and honors later exports"
 )
 
+# A leased test identity does not own the checkout, so Git refuses it unless
+# safe.directory trusts the root. The supervisor's child environment must keep
+# that trust after tests/git-config-helpers.sh discards the global layer.
+test_supervisor_safe_directory_survives_fixture_isolation() (
+  local dir="$TMP_ROOT/supervisor-safe-dir" vars out rc=0 line assigns
+  mkdir -p "$dir/private/h"
+  vars=$(python3 - "$ROOT/bin/fm-test-supervisor.py" "$ROOT" "$dir/private" <<'PY' 2>&1
+import importlib.util, pathlib, sys
+spec = importlib.util.spec_from_file_location("fm_test_supervisor", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = module
+spec.loader.exec_module(module)
+executor = object.__new__(module.LaneExecutor)
+executor.manifest = {"root": sys.argv[2], "environment": {}}
+executor.required = True
+env = executor._child_environment(pathlib.Path(sys.argv[3]))
+for key in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+    print(f"{key}={env.get(key, '')}")
+PY
+  ) || rc=$?
+  [ "$rc" = 0 ] || fail "supervisor child environment could not be built: $vars"
+  assigns=()
+  while IFS= read -r line; do assigns+=("$line"); done <<<"$vars"
+  # shellcheck disable=SC2016 # expanded by the child bash
+  out=$(env -i PATH="$PATH" HOME="$dir/private/h" "${assigns[@]}" bash -c '
+    set -u
+    . "$1/tests/git-config-helpers.sh"
+    git config --get-all safe.directory
+  ' _ "$ROOT" 2>&1) || rc=$?
+  [ "$rc" = 0 ] || fail "safe.directory lookup failed under fixture isolation: $out"
+  printf '%s\n' "$out" | grep -Fqx "$ROOT" \
+    || fail "supervisor safe.directory for $ROOT did not survive GIT_CONFIG_GLOBAL=/dev/null: $out"
+  pass "supervisor child keeps safe.directory for the checkout under fixture Git isolation"
+)
+
 test_git_config_isolation || fail "Git fixture config isolation"
+test_supervisor_safe_directory_survives_fixture_isolation || fail "supervisor safe.directory"
 test_inherited_launcher_env_is_cleared || fail "launcher environment isolation"
 test_inherited_git_location_isolation || fail "Git fixture location isolation"
 test_agent_standin_survives_a_multicall_sleep || fail "agent stand-in multicall case"

@@ -1262,6 +1262,13 @@ class LaneExecutor:
         # forwarded because the allowlist above does not name them.
         env["GIT_CONFIG_GLOBAL"] = str(private / "h" / ".gitconfig")
         env["GIT_CONFIG_NOSYSTEM"] = "1"
+        # tests/git-config-helpers.sh replaces the global layer with /dev/null,
+        # which drops the private file's safe.directory; a leased identity does
+        # not own the checkout, so trust it at command-line scope as well, which
+        # the helper deliberately leaves in force.
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = "safe.directory"
+        env["GIT_CONFIG_VALUE_0"] = str(self.manifest["root"])
         env["FM_TEST_CONTAINMENT_MODE"] = "required" if self.required else "developer-non-enforcing"
         return env
 
