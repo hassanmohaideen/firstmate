@@ -1309,10 +1309,13 @@ done
 # child's own private file, and an inherited repository location never leaks.
 [ "${GIT_CONFIG_NOSYSTEM-}" = 1 ] || exit 17
 case "${GIT_CONFIG_GLOBAL-}" in "$HOME"/*) ;; *) exit 18 ;; esac
-for key in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_CONFIG_COUNT GIT_CONFIG_SYSTEM; do
+for key in GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_CONFIG_SYSTEM; do
   eval "value=\${$key-}"
   [ -z "$value" ] || exit 19
 done
+# The command-line config layer carries only the supervisor's own
+# safe.directory entry, never the inherited poison key.
+[ "${GIT_CONFIG_COUNT-}" = 1 ] && [ "${GIT_CONFIG_KEY_0-}" = safe.directory ] || exit 20
 # Installer scratch must follow the leased-writable temp, and the executor's
 # private HOME must leave room for a 39-character Herdr session name on Darwin
 # (sun_path includes a trailing NUL, so a 104-byte pathname is already too long).
