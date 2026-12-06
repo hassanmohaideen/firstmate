@@ -61,6 +61,7 @@ rebuild_store() {
   decisions=$(cat "$state/decisions" 2>/dev/null || printf '[]')
   rm -f "$tmp"
   jq -r --arg status "$(review_status)" --argjson decisions "$decisions" \
+    --argjson gates "$(cat "$state/gates" 2>/dev/null || printf '{}')" \
     -f "$(dirname "$0")/store.jq" "$state/rounds" | sqlite3 "$tmp"
   mv "$tmp" "$db"
 }
@@ -90,6 +91,38 @@ append_fix_round() {
   fi
 }
 
+# A non-review gate step (document or ci) lives in the gates fixture as
+# {"<step>": {"status": ..., "rounds": [<result-or-null>...], "decisions": [...],
+# "next": <result-or-null>}}: a response records its decision on the latest
+# round exactly as review does, and a fix appends "next" as the following round.
+gate_respond() {  # <step> <action> <ids>
+  local step=$1 action=$2 ids=$3 tmp="$state/gates.tmp.$$" status
+  status=$(jq -r --arg s "$step" '.[$s].status // empty' "$state/gates")
+  case "$status" in
+    awaiting_approval|fix_review) ;;
+    *) printf 'fake no-mistakes: daemon rejected the response: %s is not awaiting approval\n' "$step" >&2; exit 1 ;;
+  esac
+  case "$action" in
+    fix) git commit --allow-empty -qm "fake no-mistakes $step fix" ;;
+    approve|skip) ;;
+    *) exit 2 ;;
+  esac
+  jq --arg s "$step" --arg action "$action" --arg ids "$ids" '
+    .[$s] as $g
+    | (($g.rounds | length) - 1) as $last
+    | .[$s].decisions = [range(0; $g.rounds | length) as $i | ($g.decisions[$i] // null)]
+    | .[$s].decisions[$last] = (if $action == "fix" then {source: "user", ids: ($ids | split(","))}
+                                else {source: "user_declined"} end)
+    | if $action == "fix" then
+        .[$s].rounds += [$g.next]
+        | .[$s].status = (if ([($g.next.findings // [])[] | select(.action != "no-op")] | length) > 0
+                          then "fix_review" else "completed" end)
+      elif $action == "approve" then .[$s].status = "completed"
+      else .[$s].status = "skipped" end
+  ' "$state/gates" > "$tmp"
+  mv "$tmp" "$state/gates"
+}
+
 if [ "$cmd" = __rebuild_store ]; then rebuild_store; exit 0; fi
 if [ "$cmd" = __complete_fix ]; then append_fix_round; rebuild_store; exit 0; fi
 rebuild_store
@@ -117,6 +150,14 @@ emit_status() {
   if [ -f "$state/spawn-daemon" ]; then
     nohup sleep 30 >/dev/null 2>&1 &
     printf '%s\n' "$!" >> "$state/daemon-pids"
+  fi
+  # status-recorded is a verbatim axi status shape recorded from a real
+  # no-mistakes release, with @BRANCH@, @HEAD@, @HEAD_SHA@, @PR@, @STATUS@, and
+  # @OUTCOME@ filled from the fixture state.
+  if [ -f "$state/status-recorded" ]; then
+    sed -e "s|@BRANCH@|$branch|g" -e "s|@HEAD@|$head|g" -e "s|@HEAD_SHA@|$(git rev-parse "$head")|g" \
+      -e "s|@PR@|$pr|g" -e "s|@STATUS@|$status|g" -e "s|@OUTCOME@|$outcome|g" "$state/status-recorded"
+    return 0
   fi
   cat <<EOF
 run:
@@ -203,14 +244,21 @@ case "$cmd ${1:-}" in
     # respond-hold blocks the client before it delivers its response until the
     # fixture writes a line to that FIFO.
     if [ -p "$state/respond-hold" ]; then IFS= read -r _ < "$state/respond-hold" || true; fi
-    action= ids=
+    action= ids= step=review
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --action) action=$2; shift ;;
         --findings) ids=$2; shift ;;
+        --step) step=$2; shift ;;
       esac
       shift
     done
+    if [ "$step" != review ]; then
+      gate_respond "$step" "$action" "$ids"
+      printf '1\n' > "$state/phase"
+      rebuild_store
+      exit 0
+    fi
     # respond-nogate models a response that never reaches the daemon, so nothing
     # is recorded. Otherwise the daemon accepts exactly one response per open gate.
     if [ ! -f "$state/respond-nogate" ]; then
@@ -259,7 +307,11 @@ def q: if . == null then "NULL" else "'" + (tostring | gsub("'"; "''")) + "'" en
 "CREATE TABLE step_rounds(id TEXT, step_result_id TEXT, round INTEGER, trigger_type TEXT, findings_json TEXT, selection_source TEXT, selected_finding_ids TEXT);",
 "INSERT INTO step_results VALUES('srid-review','RUN-11','review',\($status | q));",
 (to_entries[] | .key as $i | .value as $r | ($decisions[$i] // null) as $d
- | "INSERT INTO step_rounds VALUES(\("rd-\($i)" | q),'srid-review',\($i + 1),\((if $i == 0 then "initial" else "auto_fix" end) | q),\($r | tojson | q),\(($d.source // null) | q),\((if $d == null then null elif $d.source == "user" then ($d.ids | tojson) else "[]" end) | q));")
+ | "INSERT INTO step_rounds VALUES(\("rd-\($i)" | q),'srid-review',\($i + 1),\((if $i == 0 then "initial" else "auto_fix" end) | q),\($r | tojson | q),\(($d.source // null) | q),\((if $d == null then null elif $d.source == "user" then ($d.ids | tojson) else "[]" end) | q));"),
+($gates | to_entries[] | .key as $step | .value as $g
+ | "INSERT INTO step_results VALUES(\("srid-\($step)" | q),'RUN-11',\($step | q),\($g.status | q));",
+   ($g.rounds | to_entries[] | .key as $i | .value as $r | (($g.decisions // [])[$i] // null) as $d
+    | "INSERT INTO step_rounds VALUES(\("rd-\($step)-\($i)" | q),\("srid-\($step)" | q),\($i + 1),\((if $i == 0 then "initial" else "auto_fix" end) | q),\((if $r == null then null else ($r | tojson) end) | q),\(($d.source // null) | q),\((if $d == null then null elif $d.source == "user" then ($d.ids | tojson) else "[]" end) | q));"))
 JQ
   # The fake gh answers only the readiness query, from fixture files: gh-rollup
   # (default one green check), gh-state (default OPEN), gh-head (default the
@@ -1924,6 +1976,183 @@ test_claude_missing_state_store_refuses() {
   pass "a prose review log with no readable state store refuses closed"
 }
 
+# Non-review gate fixtures. Findings are the shapes no-mistakes v1.106.1 records
+# in its state store: a CI-gate finding carries an "ci-N" id and an empty action,
+# and a document-step finding carries a slug id and an ask-user action.
+ci_finding() {  # <id> [check-name]
+  jq -cn --arg id "$1" --arg check "${2:-Backend (ruff + mypy + pytest)}" \
+    '{id:$id,severity:"warning",description:("CI check failing: " + $check),action:""}'
+}
+
+document_finding() {  # <id>
+  jq -cn --arg id "$1" \
+    '{id:$id,severity:"warning",file:"docs/alarms.md",line:12,description:"the runbook names an alarm the change no longer emits",action:"ask-user",category:"documentation"}'
+}
+
+# A clean completed review plus one non-review gate step. rounds is a JSON array
+# of round results (null for a round that recorded no result), decisions is
+# optional, and next is the round a fix appends.
+new_gate_case() {  # <name> <step> <status> <rounds-json> [next-json] [decisions-json]
+  local d
+  d=$(new_case "$1")
+  set_clean_round "$d"
+  printf 'completed\n' > "$d/fake-state/review-status"
+  jq -cn --arg step "$2" --arg status "$3" --argjson rounds "$4" \
+    --argjson next "${5:-null}" --argjson decisions "${6:-[]}" \
+    '{($step): {status: $status, rounds: $rounds, decisions: $decisions, next: $next}}' \
+    > "$d/fake-state/gates"
+  printf '%s\n' "$d"
+}
+
+gate_ledger() {  # <dir> <step>
+  printf '%s/.no-mistakes/firstmate-gate-ledger.%s.json\n' "$1" "$2"
+}
+
+# The current-branch axi status shape recorded from a no-mistakes v1.106.1 run
+# (field set, quoting, and the steps table), with placeholders the fake fills.
+write_recorded_v1106_status() {  # <dir>
+  cat > "$1/fake-state/status-recorded" <<'TOON'
+run:
+  id: "RUN-11"
+  branch: @BRANCH@
+  status: @STATUS@
+  head: @HEAD@
+  head_sha: @HEAD_SHA@
+  verification_plan: none
+  pr: "@PR@"
+  findings: "1 awaiting, 1 info"
+  steps[9]{step,status,findings,duration_ms}:
+    intent,completed,0,23
+    rebase,completed,0,753
+    review,completed,0,1335349
+    test,completed,1,1260194
+    document,completed,0,29059
+    lint,completed,0,1499759
+    push,completed,0,3698
+    pr,completed,0,38125
+    ci,awaiting_approval,1,10829334
+outcome: @OUTCOME@
+TOON
+}
+
+test_ci_gate_fix_is_guarded_and_audited_ready() {
+  local d out call
+  d=$(new_gate_case ci-gate-fix ci awaiting_approval "[{\"findings\":[$(ci_finding ci-1)],\"summary\":\"one check failing\"}]" null)
+  write_recorded_v1106_status "$d"
+  out=$(run_driver "$d" respond --fix ci-1 --instructions 'repair the failing check' 2>&1) \
+    || fail "a guarded CI-gate fix was refused: $out"
+  assert_contains "$out" 'recorded: run=RUN-11 round=1 action=fix findings=ci-1 step=ci' \
+    "the CI-gate fix was not recorded against the ci step"
+  call=$(jq -r '.[0]' "$d/fake-state/calls")
+  assert_contains "$call" '--step ci --action fix --findings ci-1' "the CI-gate fix did not answer the ci step"
+  [ "$(calls_count "$d")" -eq 1 ] || fail "the CI-gate fix did not invoke no-mistakes exactly once"
+  [ "$(jq -r '.runs[0].rounds[0].dispositions[0].state' "$(gate_ledger "$d" ci)")" = fixed_and_confirmed ] \
+    || fail "the CI-gate fix was not confirmed from the next ci round"
+  out=$(run_driver "$d" audit-ready 2>&1) || fail "a guarded CI-gate fix did not audit ready: $out"
+  assert_contains "$out" 'ready: https://github.com/example/repo/pull/11' "CI-gate readiness omitted the PR"
+  pass "a CI-gate finding is answered through the guard against the recorded v1.106.1 status shape and reaches readiness"
+}
+
+test_document_gate_ask_user_approve_and_reject() {
+  local d out
+  d=$(new_gate_case document-approve document awaiting_approval "[{\"findings\":[$(document_finding broker-errors-oom-gap)],\"summary\":\"runbook drift\"}]")
+  out=$(run_driver "$d" respond --approve broker-errors-oom-gap 2>&1) \
+    || fail "a guarded document-step approval was refused: $out"
+  assert_contains "$out" 'action=approve findings=broker-errors-oom-gap step=document' \
+    "the document-step approval was not recorded against the document step"
+  assert_contains "$(jq -r '.[0]' "$d/fake-state/calls")" '--step document --action approve' \
+    "the document approval did not answer the document step"
+  [ "$(jq -r '.runs[0].rounds[0].dispositions[0].state' "$(gate_ledger "$d" document)")" = approved_as_is ] \
+    || fail "the document approval was not durably recorded"
+  [ ! -e "$(gate_ledger "$d" ci)" ] || fail "a document response created a ci ledger"
+  out=$(run_driver "$d" respond --approve broker-errors-oom-gap 2>&1) \
+    || fail "an idempotent document replay was refused: $out"
+  assert_contains "$out" 'step=document' "the document replay did not re-report its recorded step"
+  [ "$(calls_count "$d")" -eq 1 ] || fail "an idempotent document replay re-invoked no-mistakes"
+  out=$(run_driver "$d" audit-ready 2>&1) || fail "a guarded document approval did not audit ready: $out"
+
+  d=$(new_gate_case document-reject document awaiting_approval "[{\"findings\":[$(document_finding stale-runbook)]}]")
+  out=$(run_driver "$d" respond --reject stale-runbook 2>&1) \
+    || fail "a guarded document-step rejection was refused: $out"
+  assert_contains "$(jq -r '.[0]' "$d/fake-state/calls")" '--step document --action skip' \
+    "the document rejection did not map to the public skip action"
+  [ "$(jq -r '.runs[0].rounds[0].dispositions[0].state' "$(gate_ledger "$d" document)")" = rejected_or_skipped ] \
+    || fail "the document rejection was not durably recorded"
+  run_driver "$d" audit-ready >/dev/null 2>&1 || fail "a guarded document rejection did not audit ready"
+  pass "document-step ask-user findings are approved or rejected through the guard and accounted"
+}
+
+test_gate_selection_refuses_foreign_ids_partial_sets_and_questions() {
+  local d out rc
+  d=$(new_gate_case ci-gate-ids ci awaiting_approval "[{\"findings\":[$(ci_finding ci-1),$(ci_finding ci-2 'Frontend (eslint + tsc)')]}]")
+  out=$(run_driver "$d" respond --fix ci-1 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "a partial CI-gate fix was accepted"
+  assert_contains "$out" 'omitted finding: ci-2' "the partial CI-gate refusal did not name the omitted finding"
+  out=$(run_driver "$d" respond --approve ci-1,ci-2,review-r1-1 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "a review finding id was accepted at the ci gate"
+  assert_contains "$out" 'unknown finding: review-r1-1' "a foreign-step id was not refused as unknown"
+  out=$(run_driver "$d" respond --approve ci-1,ci-2,question-q1 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "a reviewer question id was accepted as a finding"
+  assert_contains "$out" 'settled by no-mistakes axi answer' "a question id refusal did not point at axi answer"
+  [ "$(calls_count "$d")" -eq 0 ] || fail "a refused CI-gate selection invoked no-mistakes"
+  [ ! -e "$(gate_ledger "$d" ci)" ] || fail "a refused CI-gate selection wrote a ledger"
+  pass "a gate response refuses partial sets, foreign-step ids, and reviewer questions before acting"
+}
+
+test_unguarded_or_ambiguous_parked_gates_refuse() {
+  local d out rc
+  d=$(new_gate_case test-gate test awaiting_approval "[{\"findings\":[$(finding t-1 ask-user)]}]")
+  out=$(run_driver "$d" respond --approve t-1 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "a parked test gate was answered by the guard"
+  assert_contains "$out" 'not a guarded finding gate' "an unguarded gate refusal was not actionable"
+  [ "$(calls_count "$d")" -eq 0 ] || fail "an unguarded gate refusal invoked no-mistakes"
+
+  d=$(new_gate_case two-gates ci awaiting_approval "[{\"findings\":[$(ci_finding ci-1)]}]")
+  printf 'awaiting_approval\n' > "$d/fake-state/review-status"
+  set_round "$d" "$(finding r-1 ask-user)"
+  out=$(run_driver "$d" respond --approve ci-1 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "a response was sent while two gates were parked"
+  assert_contains "$out" 'more than one parked gate' "an ambiguous-gate refusal was not actionable"
+  [ "$(calls_count "$d")" -eq 0 ] || fail "an ambiguous-gate refusal invoked no-mistakes"
+  pass "an unguarded or ambiguous parked gate refuses without responding"
+}
+
+test_direct_gate_response_refuses_readiness() {
+  local d out rc
+  d=$(new_gate_case ci-direct ci awaiting_approval "[{\"findings\":[$(ci_finding ci-1)]}]" null)
+  fake_nm "$d" axi respond --step ci --action fix --findings ci-1 >/dev/null 2>&1 \
+    || fail "the direct CI-gate response fixture failed"
+  out=$(run_driver "$d" audit-ready 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "readiness accepted a CI gate answered outside the guard"
+  assert_contains "$out" 'outside the guarded response path' "the out-of-band gate refusal was not actionable"
+  assert_not_contains "$out" 'ready:' "an out-of-band CI gate was reported ready"
+
+  d=$(new_gate_case document-direct document awaiting_approval "[{\"findings\":[$(document_finding drift)]}]")
+  fake_nm "$d" axi respond --step document --action approve >/dev/null 2>&1 \
+    || fail "the direct document response fixture failed"
+  out=$(run_driver "$d" audit-ready 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "readiness accepted a document gate answered outside the guard"
+  assert_contains "$out" 'outside the guarded response path' "the out-of-band document refusal was not actionable"
+  pass "a document or CI gate answered outside the guard refuses readiness"
+}
+
+test_pending_gate_refuses_and_daemon_rounds_need_nothing() {
+  local d out rc
+  d=$(new_gate_case ci-pending ci awaiting_approval "[{\"findings\":[$(ci_finding ci-1)]}]")
+  printf '1\n' > "$d/fake-state/phase"
+  out=$(run_driver "$d" audit-ready 2>&1); rc=$?
+  [ "$rc" -ne 0 ] || fail "readiness accepted an unanswered CI gate"
+  assert_contains "$out" 'awaits a response' "the open-gate readiness refusal was not actionable"
+
+  # A ci round no-mistakes repaired itself, then a passing round with no result.
+  d=$(new_gate_case ci-daemon ci completed "[{\"findings\":[$(ci_finding ci-1)]},null]")
+  printf '1\n' > "$d/fake-state/phase"
+  out=$(run_driver "$d" audit-ready 2>&1) || fail "a daemon-resolved ci round refused readiness: $out"
+  assert_contains "$out" 'ready:' "a daemon-resolved ci round was not reported ready"
+  [ ! -e "$(gate_ledger "$d" ci)" ] || fail "a daemon-resolved ci round created a gate ledger"
+  pass "an open gate refuses readiness while rounds no-mistakes resolved itself need no disposition"
+}
+
 # Every response and readiness decision reads the no-mistakes state store, so the
 # fixture store needs sqlite3. It is present on every supported target (macOS,
 # Linux CI, and any host running no-mistakes, itself a sqlite app); without it
@@ -1955,6 +2184,12 @@ test_surviving_finding_refuses_readiness
 test_clean_current_status_cannot_erase_unresolved_history
 test_response_refuses_fallback_branch_and_stale_head_without_state_changes
 test_pipeline_descendant_head_is_accepted
+test_ci_gate_fix_is_guarded_and_audited_ready
+test_document_gate_ask_user_approve_and_reject
+test_gate_selection_refuses_foreign_ids_partial_sets_and_questions
+test_unguarded_or_ambiguous_parked_gates_refuse
+test_direct_gate_response_refuses_readiness
+test_pending_gate_refuses_and_daemon_rounds_need_nothing
 test_pipeline_owned_rebased_head_is_accepted
 test_pipeline_owned_rebase_refusals_are_preserved
 test_fix_review_gate_accepts_responses

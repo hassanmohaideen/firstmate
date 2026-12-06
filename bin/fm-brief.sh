@@ -458,9 +458,9 @@ Follow the guidance no-mistakes itself provides for the mechanics: it loads when
 When starting no-mistakes, make \`--intent\` preserve all relevant content from this brief's \`# Task\` section plus every later accepted Firstmate requirement, clarification, constraint, exclusion, and supersession, carrying only each requirement's current accepted form; retain direct requirements instead of substituting a diff summary, and exclude generic operational, status, delivery, and other scaffold boilerplate unless it is task-specific.
 Do not hand-edit, commit, or fix findings yourself while a run is active - the pipeline applies every fix.
 
-Every review response must go through \`$NM_REVIEW_DRIVER respond\`; never invoke \`no-mistakes axi respond\` directly.
+Every review, document, or CI gate response must go through \`$NM_REVIEW_DRIVER respond\`; never invoke \`no-mistakes axi respond\` directly.
 Read \`$NM_REVIEW_DRIVER --help\` for the exact response choices and finding-list format.
-The guard refuses partial or unrepresentable choices before no-mistakes acts and durably accounts for every review finding.
+The guard refuses partial or unrepresentable choices before no-mistakes acts and durably accounts for every gate finding.
 
 Two firstmate-specific rules layer on top of that guidance:
 - ask-user findings are never yours to answer: escalate to firstmate (rule 6) and stop.

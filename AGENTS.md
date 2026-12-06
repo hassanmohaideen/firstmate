@@ -233,7 +233,7 @@ After an autonomous merge, give the captain a one-line full-URL or local-main ou
 
 For a no-mistakes ship, trigger validation on the same worker after its implementation commit, using the harness invocation owned by `harness-adapters`.
 Immediately before that trigger, and before sending the decision that resumes a worker after a fix round, run `bin/fm-control.sh <id> compact` so the worker sheds stale context at a committed seam; its no-op results need no action.
-The worker that starts a no-mistakes run drives the pipeline, owns `no-mistakes axi run`, and sends every review response through `bin/fm-no-mistakes-review.sh`, which owns the finding-disposition ledger and response procedure and whose readiness audit must pass before the worker reports the PR ready; firstmate never responds to a crew-owned run itself.
+The worker that starts a no-mistakes run drives the pipeline, owns `no-mistakes axi run`, and sends every review, document, or CI gate response through `bin/fm-no-mistakes-review.sh`, which owns the finding-disposition ledger and response procedure and whose readiness audit must pass before the worker reports the PR ready; firstmate never responds to a crew-owned run itself.
 Once validation starts, route new requirements to follow-up work unless one completely invalidates the work being validated; corrections required by already accepted intent, with their smallest downstream code, behavioral-test, and documentation changes, are not new requirements.
 
 Only a current, explicit captain instruction that completely invalidates the work being validated keeps the task with the same worker, which follows this supersession sequence:
