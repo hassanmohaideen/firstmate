@@ -1,0 +1,13 @@
+### Setup: real v1.106.1 status reports abbreviated head f2b57cfd; that commit exists only UNREFERENCED in a disposable per-run store; local branch is its parent
+
+### BASE guard (8c1e570)
+fm-no-mistakes-review.sh: REFUSED: cannot resolve public validation head f2b57cfd in the local worktree or the no-mistakes per-run object store
+[exit=1]
+
+### NEW guard
+fm-no-mistakes-review.sh: REFUSED: the no-mistakes response did not land (client exit 3); the attempt is recorded, its client is stopped, and the same command can be safely retried. Client output (last 20 lines):
+SHIM: respond intercepted (not delivered to daemon): axi respond --step ci --action fix --findings ci-1,ci-2,ci-3,ci-4,ci-5,ci-6,ci-7,ci-8,ci-9,ci-10,ci-11,ci-12,ci-13,ci-14,ci-15,ci-16,ci-17,ci-18,ci-19,ci-20,ci-21,ci-22,ci-23
+[exit=1]
+
+projB now resolves head: f2b57cfd42df672043e0746d3da1ad267d7743f8; local branch unchanged at ae2ccc7
+iso store refs after (must stay 0): 0

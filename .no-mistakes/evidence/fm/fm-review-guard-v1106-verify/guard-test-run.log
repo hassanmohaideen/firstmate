@@ -1,0 +1,76 @@
+FM_TEST_CONTAINMENT mode=developer-non-enforcing enforcement=none
+fm-test-run: developer-non-enforcing mode does not provide hard descendant containment
+FM_TEST_BEGIN 2026-12-06T19:14:57Z tests/fm-no-mistakes-review.test.sh family=pure-contract-unit expected_gate_skip=none
+ok - guarded all-findings fix reaches audited readiness
+ok - audit-ready accepts the v1.60.2+ running CI-monitor status, not just ci
+ok - all approvals and explicit rejection remain explicit durable actions
+ok - a clean zero-findings claude review is a complete result and reaches readiness
+ok - an informational-only claude review requires no disposition and reaches readiness
+ok - a claude review with findings is parsed, accounted, and reaches readiness
+ok - a claude fix round is confirmed across rounds from the state store
+ok - an in-progress claude review record is refused, not mistaken for a clean pass
+ok - a preserved round with a legacy no-op finding matches its filtered rebuild
+ok - a prose review log with no readable state store refuses closed
+ok - an isolated pipeline head is imported read-only and resolves across worktree isolation
+ok - a head absent from the worktree and every per-run store refuses closed
+ok - a validation head buried under a deep base advance resolves from the per-run store
+ok - a crash before any client launch is retried to completion
+ok - a crashed fix is reconciled across rounds without duplication
+ok - a new response reconciles an outstanding prior-round fix
+ok - a crash between a landed response and its durable record recovers the exact final state
+ok - a failed action is never finalized from a direct skip or a generic later completion
+ok - a recorded disposition must match the authoritative resolution of its round
+ok - PR #11 initiating partial response, whole-review collapse, and false-ready result are reproduced and refused
+ok - mixed per-finding choices are refused rather than collapsed
+ok - multiple review and fix rounds extend one run ledger
+ok - a selected fix is not complete when the finding survives re-review
+ok - clean current status cannot erase unresolved historical findings
+ok - responses reject fallback branches and stale heads before state changes
+ok - pipeline fix commits may advance the run head beyond local HEAD
+ok - a CI-gate finding is answered through the guard against the recorded v1.106.1 status shape and reaches readiness
+ok - document-step ask-user findings are approved or rejected through the guard and accounted
+ok - a gate response refuses partial sets, foreign-step ids, and reviewer questions before acting
+ok - an unguarded or ambiguous parked gate refuses without responding
+ok - a document or CI gate answered outside the guard refuses readiness
+ok - an open gate refuses readiness while rounds no-mistakes resolved itself need no disposition
+ok - ci rounds no-mistakes auto-fixed resolve as daemon and need no disposition
+ok - a guarded fix declines every informational finding the way no-mistakes v1.106.1 requires
+ok - an abbreviated, unreferenced pipeline head is imported by its full name
+ok - a CI fix that survives into a round answered through the guard reaches readiness once green
+ok - a pipeline-owned pre-push rebase head is accepted when local HEAD is the submitted head
+ok - head moves not bound to this run's pipeline-owned custody still refuse as stale
+ok - the fix_review gate accepts the same guarded responses as awaiting_approval
+ok - a review still applying a fix is refused rather than answered
+ok - pipeline commits require a subsequent authoritative review result
+ok - readiness requires actual public green CI evidence
+ok - checks-passed readiness requires verified, non-empty, green public CI at the authoritative head
+ok - the no_ci declaration never authorizes readiness
+ok - an unanswered CI query refuses within its bound and leaves nothing running
+ok - failed and cancelled runs cannot reuse stale green CI evidence
+ok - run and head mismatches refuse readiness before synchronization
+ok - replaying a landed response is idempotent and never re-invokes the CLI
+ok - a transiently failed response stays recorded, refuses readiness, and is safely retried to its final state
+ok - a fix whose drive blocks releases the lock once recorded and is confirmed by its re-review
+ok - a decision lands and finalizes the moment no-mistakes records it, without awaiting CI
+ok - an unrecorded response times out closed, stops its client, and stays safely retryable
+ok - concurrent guarded writers serialize without corruption or duplicate invocation
+ok - a live kernel-lock holder refuses concurrent ledger access
+ok - an owner that died holding the lock is auto-recovered and readiness stays idempotent
+ok - a forged ownership artifact can neither impersonate a dead owner nor grant entry past a live one
+ok - an unavailable or unsupported kernel lock primitive refuses closed without mutation
+ok - simultaneous reclaimers converge to one kernel-lock owner and one safe retry
+ok - a crash while holding the lock leaves no ownership artifact and stays recoverable
+ok - no owner exit or cleanup ever removes the shared kernel guard lock
+ok - normal uncontended acquisition releases the lock for the next owner
+ok - no internal entry point can reach the ledger without the kernel lock
+ok - an unusable kernel guard refuses closed without mutation
+ok - a detached process started under the guard never inherits the review lock
+ok - an orphaned client never holds the lock, blocks only its own retry, and finalizes once delivered
+ok - a client launched without a recorded identity never responds and the attempt is retried once
+ok - a landed round is never answered twice, while an unlanded attempt may change its choice
+ok - an optimistic-concurrency commit recomputes instead of clobbering a concurrent ledger append
+FM_TEST_END 2026-12-06T19:17:01Z tests/fm-no-mistakes-review.test.sh exit=0 duration_ms=124224 gate_skip=false
+FM_TEST_SUMMARY total=1 failed=0 skipped_gate=0 duration_ms=124327
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=1 duration_ms=124224 failed=0
+FM_TEST_SLOWEST rank=1 script=tests/fm-no-mistakes-review.test.sh duration_ms=124224
+FM_TEST_BUDGET_SUMMARY checked=1 exceeded=0 missing=0 mode=warn

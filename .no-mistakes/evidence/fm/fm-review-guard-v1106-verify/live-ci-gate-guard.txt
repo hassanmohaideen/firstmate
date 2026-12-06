@@ -1,0 +1,38 @@
+### BASE guard (8c1e570) respond --fix all 23 ci ids against real parked v1.106.1 ci gate
+/tmp/fm-test-live.lJyO/guard-base.sh: line 263: /tmp/fm-test-live.lJyO/fm-nm-run-lib.sh: No such file or directory
+[exit=1]
+
+### NEW guard: partial set --fix ci-1
+omitted finding: ci-23
+fm-no-mistakes-review.sh: REFUSED: the explicit fix set must account for every current ci finding; the underlying whole-step response was not invoked
+[exit=1]
+
+### NEW guard: foreign review id
+unknown finding: review-r1-1
+fm-no-mistakes-review.sh: REFUSED: the explicit approve set must account for every current ci finding; the underlying whole-step response was not invoked
+[exit=1]
+
+### NEW guard: question id
+question-abc is a reviewer question, not a finding: it is settled by no-mistakes axi answer; escalate it to firstmate
+fm-no-mistakes-review.sh: REFUSED: the explicit approve set must account for every current ci finding; the underlying whole-step response was not invoked
+[exit=1]
+
+### NEW guard: respond --fix all 23 ci ids
+fm-no-mistakes-review.sh: REFUSED: the no-mistakes response did not land (client exit 3); the attempt is recorded, its client is stopped, and the same command can be safely retried. Client output (last 20 lines):
+SHIM: respond intercepted (not delivered to daemon): axi respond --step ci --action fix --findings ci-1,ci-2,ci-3,ci-4,ci-5,ci-6,ci-7,ci-8,ci-9,ci-10,ci-11,ci-12,ci-13,ci-14,ci-15,ci-16,ci-17,ci-18,ci-19,ci-20,ci-21,ci-22,ci-23
+[exit=1]
+
+### shim log (commands the guard sent to no-mistakes)
+axi status
+axi status
+axi status
+axi status
+axi respond --step ci --action fix --findings ci-1,ci-2,ci-3,ci-4,ci-5,ci-6,ci-7,ci-8,ci-9,ci-10,ci-11,ci-12,ci-13,ci-14,ci-15,ci-16,ci-17,ci-18,ci-19,ci-20,ci-21,ci-22,ci-23
+
+### ledger/receipt files in disposable project
+total 64
+drwx------@  5 hassanmohaideen  wheel    160 Dec  6 14:18 .
+drwxr-xr-x@ 32 hassanmohaideen  wheel   1024 Dec  6 14:17 ..
+-rw-------@  1 hassanmohaideen  wheel    421 Dec  6 14:17 .firstmate-gate-receipt.ci.01M94YMPV7DCCPZX8488F4K9GP.3.json
+-rw-------@  1 hassanmohaideen  wheel      0 Dec  6 14:17 .firstmate-review-ledger.guard
+-rw-------@  1 hassanmohaideen  wheel  26791 Dec  6 14:17 firstmate-gate-ledger.ci.json

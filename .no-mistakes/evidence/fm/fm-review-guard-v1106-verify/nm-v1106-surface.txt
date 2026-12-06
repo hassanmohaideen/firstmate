@@ -1,0 +1,84 @@
+$ no-mistakes --version
+no-mistakes version v1.106.1 (5732d1e) 2026-10-31T05:16:09Z
+
+$ no-mistakes axi respond --help
+Sends approve/fix/skip/abort/complete-coverage for the step currently awaiting approval, then
+blocks until the next gate, CI-ready decision point, or final outcome.
+With no flags it answers the active run on the current branch. Pass
+--run <id> to answer a specific run by its id from anywhere - including
+outside its worktree; it is refused when the id is unknown or the run is
+not parked at a gate, and never answers a different run.
+
+With --action fix, declines are explicit: every finding the gate shows must
+be listed in --findings or --ignore, or the response is refused and the gate
+stays parked. A finding an earlier round of the same step already decided may
+be omitted to keep that decision, and naming one that round chose to fix in
+--ignore is refused too: reverting an applied fix is out of scope for a gate
+response. The recorded dispositions (fixed, ignored, kept) are echoed in the
+output.
+
+With --action abort, the operator rejects the parked gate: the round is
+recorded as declined, the step fails as "aborted by user: <reason>", and the
+run ends failed. --reason is required and is kept in the step error and the
+run error. No fix round starts and nothing is approved or pushed. Saved
+commits, findings and evidence stay available, but the failed run removes its
+worktree, so save any uncommitted edits first. Return branch custody through
+the structured branch_sync next_action in the output. Unlike `axi abort`,
+which cancels whatever the run is doing, this records a rejection at one
+gate and is refused unless the run is parked there.
+
+Warning: inline text is expanded by your shell; backticks can execute commands
+and silently replace content. Use --instructions-file or --add-finding-file
+for text containing backticks, quotes, or newlines. Use --instructions - or --add-finding - to read
+stdin until EOF, cancellation, or --wait; file paths are literal (including '-').
+
+--wait bounds this hold (default 8m) so an agent harness with a 10-minute
+tool cap gets a structured return instead of an unbounded hang. Elapsed wait
+is not a failed run: inspect with axi status and reattach. A slow live daemon
+is retried after a health probe rather than reported as I/O failure.
+
+Commit post-pipeline follow-up work on top of the existing branch so every pipeline fix commit remains present. Never abort-and-restart, reset, or replace the branch in a way that drops prior gate-fix commits.
+
+Usage:
+  no-mistakes axi respond [flags]
+
+Flags:
+      --action string              approve | fix | skip | abort | complete-coverage (required)
+      --add-finding string         JSON finding object to add and fix; '-' reads stdin (exclusive with --add-finding-file)
+      --add-finding-file string    read JSON finding object from a file (exclusive with --add-finding)
+      --findings string            comma-separated finding IDs to fix (with --action fix)
+  -h, --help                       help for respond
+      --ignore string              comma-separated finding IDs to decline (with --action fix); every finding the gate shows must be in --findings or --ignore unless an earlier round of this step already decided it, and a finding that round chose to fix cannot be declined
+      --instructions string        guidance applied to selected findings; '-' reads stdin (exclusive with --instructions-file)
+      --instructions-file string   read fix guidance from a file (exclusive with --instructions)
+      --reason string              reason preserved with a Test approval exception (--step test --action approve), and required with --action abort
+      --run string                 answer this run id directly, without resolving the current branch or worktree
+      --step string                step to respond to (default: the step awaiting approval)
+      --wait duration              maximum time to block driving this run before returning so the caller can reattach (default 8m0s)
+  -y, --yes axi answer             auto-resolve subsequent eligible gates until a decision point or outcome; protected-path and Test unvalidated-work refusals require an explicit response, and an open review question requires axi answer
+
+$ no-mistakes axi --help
+Agent eXperience Interface for no-mistakes. Prints token-efficient TOON
+to stdout and is driven entirely by flags (no interactive prompts).
+Running `no-mistakes axi` with no subcommand shows the current state.
+
+Usage:
+  no-mistakes axi [flags]
+  no-mistakes axi [command]
+
+Available Commands:
+  abort       Cancel the active pipeline run
+  answer      Answer a question the reviewer asked while reviewing
+  handoff     End green CI monitoring and hand the open PR to human reviewers
+  logs        Show one pipeline step's recorded findings and log output
+  respond     Answer the current approval gate and continue the run
+  retry       Continue a run that failed on an agent invocation error
+  rounds      Read a step's recorded round findings and decisions
+  run         Validate your code changes, blocking until a decision point or the outcome
+  status      Show a current-branch or explicitly selected run in detail
+  sync        Check or apply guarded current-branch synchronization
+
+Flags:
+  -h, --help   help for axi
+
+Use "no-mistakes axi [command] --help" for more information about a command.

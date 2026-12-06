@@ -1,0 +1,17 @@
+### BASE guard (8c1e570, pre-change) respond --fix ci-1..ci-23 against the real parked v1.106.1 ci gate (fresh clone)
+unknown finding: ci-22
+unknown finding: ci-23
+fm-no-mistakes-review.sh: REFUSED: the explicit fix set must account for every current finding; the underlying whole-review response was not invoked
+[exit=1]
+
+### NEW guard: audit-ready after the intercepted (non-landed) ci response
+round 1 finding review-1 has no explicit disposition
+fm-no-mistakes-review.sh: REFUSED: review findings are not fully and unambiguously accounted
+[exit=1]
+
+### NEW guard: receipt recorded for ci round 3
+{"version":2,"run":"01M94YMPV7DCCPZX8488F4K9GP","branch":"fm/fm-role-gate-shared-objects-misfire","round":3,"action":"fix","findings":["ci-1","ci-2","ci-3","ci-4","ci-5","ci-6","ci-7","ci-8","ci-9","ci-10","ci-11","ci-12","ci-13","ci-14","ci-15","ci-16","ci-17","ci-18","ci-19","ci-20","ci-21","ci-22","ci-23"],"attempt":1,"head":"f2b57cfd","phase":"attempting","client":{"pid":69395,"start":"Sun Dec  6 19:17:58 2026"}}
+
+
+### NEW guard: ci ledger summary
+{"version":1,"keys":["runs","version"]}
