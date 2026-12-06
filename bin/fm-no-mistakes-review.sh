@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Guard every Firstmate-owned no-mistakes review response and audit review
-# readiness against an append-preserving disposition ledger.
+# Guard every Firstmate-owned no-mistakes review, document, and CI gate response
+# and audit review readiness against an append-preserving disposition ledger.
 #
 # This executable is the single authoritative owner of the review-response
 # state machine, ledger schema, storage path, public no-mistakes queries, and

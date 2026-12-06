@@ -458,8 +458,9 @@ EOF
 }
 
 # The fork's no-mistakes review guard (bin/fm-no-mistakes-review.sh) owns every
-# worker review response and the ready audit; printed shell-quoted from this
-# library's own directory so a brief names the exact code root's guard.
+# worker review, document, and CI gate response and the ready audit; printed
+# shell-quoted from this library's own directory so a brief names the exact code
+# root's guard.
 fm_nm_review_driver() {
   printf '%q' "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-no-mistakes-review.sh"
 }
