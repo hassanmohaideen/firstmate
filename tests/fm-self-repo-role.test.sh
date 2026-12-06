@@ -277,6 +277,36 @@ test_check_fork_lineage_reaches_the_gate() {
   pass "fm-role.sh check: repository lineage, not remotes, identifies firstmate across forks"
 }
 
+# Lineage is reachability, not object presence: an unrelated project whose
+# objects/info/alternates borrows the code root's object store can read the
+# root commit object, yet shares no history and must pass through untouched.
+# A real descendant of the root, in its own store, is still gated.
+test_check_alternates_object_presence_is_not_lineage() {
+  local root unrelated descendant user_home out rc
+  root=$(make_lineage_root alt-root https://github.com/kunchenguid/firstmate)
+  unrelated="$TMP_ROOT/alt-unrelated"
+  git init -q "$unrelated" || fail "could not initialize unrelated fixture"
+  git_commit "$unrelated" unrelated
+  git -C "$unrelated" remote add origin https://github.com/someone/elseware.git
+  printf '%s\n' "$(git -C "$root" rev-parse --absolute-git-dir)/objects" \
+    >> "$unrelated/.git/objects/info/alternates"
+  git -C "$unrelated" cat-file -e "$(git -C "$root" rev-list --max-parents=0 HEAD)^{commit}" \
+    || fail "the alternates fixture must make the root commit object readable"
+  user_home=$(make_role_home alt-user)
+  out=$(check_as "$root" "$user_home" "$unrelated"); rc=$?
+  expect_code 2 "$rc" "a root commit readable only through alternates is not lineage (got: $out)"
+  assert_contains "$out" "not a self-repository task" \
+    "an unrelated project borrowing the root's objects must be outside the boundary"
+
+  descendant="$TMP_ROOT/alt-descendant"
+  git clone -q --no-local "$root" "$descendant" || fail "could not clone descendant fixture"
+  git_commit "$descendant" descendant-work
+  out=$(check_as "$root" "$user_home" "$descendant"); rc=$?
+  expect_code 1 "$rc" "a project descending from the root commit must be gated (got: $out)"
+  assert_contains "$out" "user/operator" "a descendant must be treated as firstmate's own repository"
+  pass "fm-role.sh check: alternates-borrowed objects are not lineage; real descent is"
+}
+
 # A fetch-only parent remote must not override gh's explicitly selected fork.
 # Without the selection marker the existing upstream/github/origin order holds.
 test_check_gh_resolved_base_selects_fork() {
@@ -757,6 +787,7 @@ test_check_maintainer_scope_authorizes
 test_check_wrong_scope_and_remote_presence_do_not_authorize
 test_check_equivalent_remote_spellings_are_one_repo
 test_check_fork_lineage_reaches_the_gate
+test_check_alternates_object_presence_is_not_lineage
 test_check_gh_resolved_base_selects_fork
 test_check_undeterminable_lineage_and_target_refuse
 test_check_task_consent_authorizes_one_task
