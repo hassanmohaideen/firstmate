@@ -274,7 +274,7 @@ Forced secondmate retirement stores descendant logs under the surviving parent's
 These archives are cold evidence: presentation, wake classification, and fleet snapshots consume live `state/` records and never read archived logs.
 Ordinary child teardown uses its own home's configuration; retiring a whole home still removes older archives stored inside that home.
 [`bin/fm-teardown.sh`](../bin/fm-teardown.sh) owns publication, retirement, path safety, and retention mechanics.
-[`tests/fm-teardown.test.sh`](../tests/fm-teardown.test.sh) and [`tests/fm-remote-secondmate-lifecycle-e2e.test.sh`](../tests/fm-remote-secondmate-lifecycle-e2e.test.sh) cover archival and isolation across local, nested, and remote retirement.
+[`tests/fm-teardown.test.sh`](../tests/fm-teardown.test.sh) and `tests/fm-remote-secondmate-lifecycle-e2e.test.sh` cover archival and isolation across local, nested, and remote retirement.
 
 ### Read-only record exports
 

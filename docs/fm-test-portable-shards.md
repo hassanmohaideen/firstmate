@@ -66,7 +66,6 @@ Drop a supplemental row once the committed table carries that script.
 
 The two parallel lanes use longest-processing-time assignment over the committed hints.
 CI runs each lane with `--jobs 2`, so the executor runs two credential domains at once and wall time tracks the longest member rather than the sequential sum.
-[`tests/fm-pi-primary-types.test.sh`](../tests/fm-pi-primary-types.test.sh) owns its typecheck dependencies independently of the lane's installed Pi runtime; both parallel jobs install the Pi package and fail on that gate skip so a packed move cannot silently skip it.
 Read the derived packing estimates with `bin/fm-test-run.sh --check-coverage`; its header and `--help` own the output fields and the `--list-scheduled` weight rules.
 The largest individual hint sets a lower bound on the estimated duration of any split, regardless of how evenly the remaining work is assigned.
 
