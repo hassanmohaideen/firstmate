@@ -468,17 +468,26 @@ test_full_ci_label_runs_the_whole_suite() {
   pass "the full-ci label and later pushes run every job, and the verdict follows the lanes"
 }
 
-# DOP-167: main, own branches and write-access authors run everything as today.
+# DOP-167: main pushes run everything. This fork label-gates the behavior lanes,
+# so own branches and write-access authors run only the always-on checks and a
+# passing verdict without full-ci, and every job with it.
 test_trusted_runs_are_unchanged() {
-  local all context actual out
+  local all always context actual out
   all=$(workflow_jobs | tr '\n' ' ') || fail "could not list ci.yml jobs"
-  for context in event=push association=OWNER association=MEMBER association=COLLABORATOR head=kunchenguid/firstmate; do
+  always="lint test-coverage test-containment-qualification invariants full-suite "
+  actual=$(jobs_running_under event=push | tr '\n' ' ') || fail "could not resolve jobs for event=push"
+  [ "$actual" = "$all" ] || fail "event=push must run every job as before, ran: $actual"
+  out=$(run_full_suite_verdict event=push) \
+    || fail "the Full suite verdict must pass for event=push when its lanes passed:"$'\n'"$out"
+  for context in association=OWNER association=MEMBER association=COLLABORATOR head=kunchenguid/firstmate; do
     actual=$(jobs_running_under "$context" | tr '\n' ' ') || fail "could not resolve jobs for $context"
-    [ "$actual" = "$all" ] || fail "$context must run every job as before, ran: $actual"
+    [ "$actual" = "$always" ] || fail "$context without full-ci must run only the always-on jobs, ran: $actual"
     out=$(run_full_suite_verdict "$context") \
       || fail "the Full suite verdict must pass for $context when its lanes passed:"$'\n'"$out"
+    actual=$(jobs_running_under "$context" labels=full-ci | tr '\n' ' ') || fail "could not resolve labelled jobs for $context"
+    [ "$actual" = "$all" ] || fail "$context with full-ci must run every job, ran: $actual"
   done
-  pass "main pushes, own branches and write-access authors still run every job and pass the verdict"
+  pass "main pushes run every job; own branches and write-access authors run behavior lanes only with full-ci"
 }
 
 # DOP-167: another label neither starts nor cancels a run: no job runs, not
@@ -541,7 +550,7 @@ test_unrelated_label_never_masks_an_earlier_failure() {
     done <<<"$before"
   done <<'TABLE'
 labels=full-ci outcome=failure|action=labeled label=bug labels=full-ci,bug|all-failed
-association=OWNER outcome=failure|action=labeled label=bug labels=bug association=OWNER|all-failed
+association=OWNER labels=full-ci outcome=failure|action=labeled label=bug labels=full-ci,bug association=OWNER|all-failed
 outcome=success|action=labeled label=bug labels=bug|waiting
 TABLE
   pass "an unrelated label after a failed or waiting suite leaves every earlier check as it was"
@@ -650,7 +659,7 @@ test_fork_skip_variables_are_opt_in() {
       none) want= ;;
       *) fail "unknown expectation $expected" ;;
     esac
-    actual=$(jobs_running_under event="$event" association=OWNER skip_push="$skip_push" skip_macos=) \
+    actual=$(jobs_running_under event="$event" association=OWNER labels=full-ci skip_push="$skip_push" skip_macos=) \
       || fail "could not resolve the job conditions for $event FM_CI_SKIP_PUSH=$skip_push"
     [ "$actual" = "$want" ] \
       || fail "$event with FM_CI_SKIP_PUSH=$skip_push must run $expected jobs"$'\n'"ran: $(printf '%s' "$actual" | tr '\n' ' ')"$'\n'"wanted: $(printf '%s' "$want" | tr '\n' ' ')"
@@ -699,7 +708,7 @@ test_timing_aggregate_waits_for_successful_lanes() {
   local event skip_push expected actual
   while read -r event skip_push expected; do
     [ "$skip_push" != - ] || skip_push=
-    actual=$(job_runs_under tests-timing-aggregate event="$event" association=OWNER skip_push="$skip_push" needs=success) \
+    actual=$(job_runs_under tests-timing-aggregate event="$event" association=OWNER labels=full-ci skip_push="$skip_push" needs=success) \
       || fail "could not resolve the aggregate condition for $event FM_CI_SKIP_PUSH=$skip_push"
     [ "$actual" = "$expected" ] \
       || fail "the aggregate on $event with FM_CI_SKIP_PUSH=$skip_push must resolve $expected, got $actual"
