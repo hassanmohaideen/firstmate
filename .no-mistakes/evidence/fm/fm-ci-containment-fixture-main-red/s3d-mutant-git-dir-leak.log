@@ -1,0 +1,15 @@
+FM_TEST_CONTAINMENT mode=developer-non-enforcing enforcement=none
+FM_TEST_BEGIN 2026-12-07T01:51:20Z tests/fm-brief.test.sh family=pure-contract-unit expected_gate_skip=none
+FM_TEST_END 2026-12-07T01:51:20Z tests/fm-brief.test.sh exit=19 duration_ms=3 gate_skip=false
+FM_TEST_BEGIN 2026-12-07T01:51:20Z tests/fm-daemon.test.sh family=watcher-wake-lock expected_gate_skip=none
+FM_TEST_END 2026-12-07T01:51:20Z tests/fm-daemon.test.sh exit=19 duration_ms=6 gate_skip=false
+FM_TEST_SUMMARY total=2 failed=2 skipped_gate=0 duration_ms=368
+FM_TEST_SUMMARY_FAMILY family=pure-contract-unit count=1 duration_ms=3 failed=1
+FM_TEST_SUMMARY_FAMILY family=watcher-wake-lock count=1 duration_ms=6 failed=1
+FM_TEST_SLOWEST rank=1 script=tests/fm-daemon.test.sh duration_ms=6
+FM_TEST_SLOWEST rank=2 script=tests/fm-brief.test.sh duration_ms=3
+FM_TEST_BUDGET_SUMMARY checked=0 exceeded=0 missing=2 mode=warn
+fm-test-run: developer-non-enforcing mode does not provide hard descendant containment
+fm-test-run: wrote schema-v2 timing artifact: /private/var/folders/q_/h8r28klx51ncbw0j19xqy7kh0000gn/T/fm-test-run-env.n34wVQ/artifact.json
+not ok - isolated environment fixture failed
+exit=1

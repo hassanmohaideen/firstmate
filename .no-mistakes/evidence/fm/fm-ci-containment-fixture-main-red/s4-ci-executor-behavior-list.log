@@ -1,0 +1,8 @@
+ok - timeout is terminal red and remaining coverage executes exactly once
+ok - catchable interruption terminalizes after atomic valid snapshots
+ok - uncatchable executor death leaves valid incomplete red evidence
+ok - concurrent JSON polling stays valid while artifact replacements are in flight
+ok - serial and parallel children isolate ambient fleet routing
+skip: privileged executor unavailable; no containment_ambiguous claim
+skip: privileged executor unavailable; no required public-runner claim
+exit=0
