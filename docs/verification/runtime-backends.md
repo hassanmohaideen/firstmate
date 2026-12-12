@@ -4,6 +4,7 @@ Audience: maintainer verification.
 
 This record contains reusable version-scoped evidence for active runtime guarantees.
 The backend guides own current setup, safety boundaries, and limitations.
+This fork's test suite covers only the `claude` harness and the Herdr and tmux backends, so evidence here for other harnesses and backends has no current regression suite behind it.
 Exact task chronology, branch names, temporary homes, local paths, process ids, thread ids, and delivery transcripts remain in private reports or PR evidence.
 
 ## Polytoken worker lifecycle

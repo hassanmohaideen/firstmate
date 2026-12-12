@@ -121,7 +121,6 @@ tests/fm-mail-check.test.sh	24500
 tests/fm-mail.test.sh	8154
 tests/fm-merge-local.test.sh	6597
 tests/fm-nm-test-contract.test.sh	265
-tests/fm-no-mistakes-required.test.sh	360
 tests/fm-operational-input.test.sh	2402
 tests/fm-osc7501.test.sh	82360
 tests/fm-parent-channel-scan-exclusion.test.sh	3415

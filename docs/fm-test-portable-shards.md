@@ -84,7 +84,7 @@ Membership is derived rather than enumerated, so a newly added test lands here b
 `portable-serial-<k>of<n>` splits the remainder across `n` separate CI runners.
 Each shard is still strictly serial in itself, and separate runners mean no two of these stateful scripts ever share a machine, so the split needs no concurrency isolation proof.
 
-`bin/fm-test-run.sh` owns `n` (currently 19) and refuses any lane whose `of<n>` disagrees with it.
+`bin/fm-test-run.sh` owns `n` (currently 13) and refuses any lane whose `of<n>` disagrees with it.
 `.github/workflows/ci.yml` derives the same `n` from `strategy.job-total` rather than a literal, so changing the shard count in either file without the other fails the lane loudly instead of leaving part of the required suite unrun.
 
 Assignment is longest-processing-time bin packing over the committed duration hints plus the supplemental rows.
@@ -105,10 +105,7 @@ These GUI-backend integration shards explicitly use `developer-non-enforcing` mo
 `bin/fm-test-run.sh` owns this `n` with the same `of<n>` refusal, `.github/workflows/ci.yml` derives it from `strategy.job-total`, and every shard keeps `--fail-on-gate-skip 'herdr not found'` so a missing pin can never pass as a gate skip.
 Assignment reuses the same longest-processing-time packing over the committed hints.
 
-## Herdr-core lane
-
-The `hc` family also runs in its own required lane against a pinned herdr-core install, with `--fail-on-gate-skip 'hc not found'`.
-Its lab gives each session a private core and sweeps job-owned daemons at teardown, and it runs `developer-non-enforcing` for the same reason as the real-Herdr shards.
+This fork runs no herdr-core CI lane, because its fleet does not use the `hc` backend and the `hc` family has no remaining test scripts.
 
 ## Performance evidence
 
@@ -215,8 +212,8 @@ Every job's `timeout-minutes` is an outer ceiling that fails an overrun rather t
 | Tier | Jobs | Bound | Rationale |
 |---|---|---|---|
 | Fast | coverage guard, repo invariants, timing aggregate, Full suite verdict | 5 minutes | Seconds-long work, so the ceiling only catches a hung runner. |
-| Normal | lint partitions, containment qualification, real-Herdr shards, herdr-core | 30 minutes | Lint and qualification consume no test deadline; the Herdr and herdr-core lanes' budgeted schedules need well under half of it. |
-| Heavy | portable parallel shards, portable serial shards | 45 minutes | The executor's per-test budget is twice the measured baseline plus 10 seconds, and the indivisible `tests/fm-remote-secondmate-lifecycle-e2e.test.sh` alone needs about 32 minutes of budget, so 30 minutes cannot hold every shard. |
+| Normal | lint partitions, containment qualification, real-Herdr shard | 30 minutes | Lint and qualification consume no test deadline; the single Herdr shard's budgeted schedule fits inside it. |
+| Heavy | portable parallel shards, portable serial shards | 45 minutes | The executor's per-test budget is twice the measured baseline plus 10 seconds, so 30 minutes cannot hold every 13-shard serial lane. |
 
 `bin/fm-test-run.sh --lane-ceiling-secs` owns each lane's tier in seconds, and a deadline-consuming job sets `FM_CI_JOB_CEILING_SECS` to exactly its `timeout-minutes` times 60.
 `bin/fm-test-run.sh --check-coverage` proves feasibility: for every CI lane it prints an `FM_TEST_DEADLINE` line with the ceiling, the needed seconds, and the margin, and it fails when the setup reserve, the budgeted schedule in `--jobs` waves, and the executor's terminal reserve exceed the ceiling.
@@ -226,7 +223,7 @@ A lane that stops fitting needs a distribution fix or a new shard, not a quietly
 
 ## Deadlines and reserves
 
-Each deadline-consuming job (portable parallel, portable serial, real-Herdr, and herdr-core) anchors T0 before checkout so its interior budget covers checkout and tool setup, then expands that budget immediately after checkout.
+Each deadline-consuming job (portable parallel, portable serial, and real-Herdr) anchors T0 before checkout so its interior budget covers checkout and tool setup, then expands that budget immediately after checkout.
 The containment qualification fixtures carry their own deadlines, while timing aggregation does not consume the test deadline environment, so those jobs rely only on the outer ceiling.
 `bin/fm-ci-deadlines.sh` is the single owner of the interior schedule: fixed ordinary, terminal, and cleanup reserves below the job ceiling `FM_CI_JOB_CEILING_SECS`, which defaults to 600 seconds.
 A local run that inherits no CI schedule sizes its own ceiling from the selection's budget sum, never below that default.
