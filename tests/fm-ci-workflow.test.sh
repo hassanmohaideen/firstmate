@@ -333,15 +333,14 @@ puts YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("timeout-minutes
 # must join a tier, and a job-level value outside these tiers is exactly the
 # one-off number the policy removed.
 FAST_TIER_JOBS='test-coverage invariants tests-timing-aggregate full-suite'
-NORMAL_TIER_JOBS='lint test-containment-qualification tests-herdr tests-hc'
+NORMAL_TIER_JOBS='lint test-containment-qualification tests-herdr'
 HEAVY_TIER_JOBS='tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-serial'
 
 # Deadline-consuming test jobs and the runner lane whose ceiling each one uses.
 DEADLINE_JOB_LANES='tests-portable-parallel-1:portable-parallel-1
 tests-portable-parallel-2:portable-parallel-2
-tests-portable-serial:portable-serial-1of19
-tests-herdr:real-herdr-gated-1of2
-tests-hc:hc'
+tests-portable-serial:portable-serial-1of13
+tests-herdr:real-herdr-gated-1of1'
 
 # Print the one timeout every listed job shares; fail on any disagreement.
 tier_timeout() {  # <tier> <job>...
@@ -779,7 +778,7 @@ raise "lint must keep FM_LINT_JOBS=1" unless lint_run.dig("env", "FM_LINT_JOBS")
 serial = jobs.fetch("tests-portable-serial")
 raise "serial timeout-minutes must stay 45" unless serial.fetch("timeout-minutes") == 45
 shards = serial.fetch("strategy").fetch("matrix").fetch("shard")
-raise "serial matrix must be 19 shards" unless shards == (1..19).to_a
+raise "serial matrix must be 13 shards" unless shards == (1..13).to_a
 
 %w[tests-portable-parallel-1 tests-portable-parallel-2 tests-portable-serial].each do |name|
   job = jobs.fetch(name)
@@ -812,7 +811,7 @@ jobs.each do |name, job|
   end
 end
 RUBY
-  pass "CI keeps the 19-shard layout, tier caps, lint cache, and newest-attempt aggregation"
+  pass "CI keeps the 13-shard layout, tier caps, lint cache, and newest-attempt aggregation"
 }
 
 test_ci_matrices_match_executable_partitions
