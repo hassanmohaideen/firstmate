@@ -37,7 +37,9 @@ Lint and the behavior suites wait for a maintainer, or the maintainer's fleet, t
 Until then the `Full suite` check fails with a message naming the label; that is expected and needs no action from you.
 Adding the label runs the full suite, and every later push to that pull request runs it again.
 This keeps the repository's public CI within GitHub's limit on jobs running at once, while no-mistakes already reviews, tests, and lints your change locally.
-Pull requests from this repository's own branches or from authors with write access run the full suite without the label.
+Pull requests from this repository's own branches or from authors with write access run lint and containment qualification without the label.
+On this fork the behavior lanes and their timing aggregate are label-gated for every pull request, whoever the author, and run by default only on pushes to `main`.
+To request them on a pull request, add the `full-ci` label; that run and every later push to the pull request run the behavior lanes.
 
 See the [no-mistakes quick start](https://kunchenguid.github.io/no-mistakes/start-here/quick-start/) for the full first-run walkthrough.
 
