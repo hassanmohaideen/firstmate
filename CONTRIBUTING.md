@@ -22,7 +22,7 @@ Pushing through it runs an AI-driven review/test/lint pipeline in an isolated wo
    ```
 
 6. Run `no-mistakes` to attach to the pipeline, watch findings, authorize auto-fixes, and review ask-user findings as needed.
-   Follow the installed no-mistakes version's SKILL.md and live `axi` help for gate mechanics, but send every review response through `bin/fm-no-mistakes-review.sh respond` rather than calling `no-mistakes axi respond` directly.
+   Follow the installed no-mistakes version's SKILL.md and live `axi` help for gate mechanics, but send every review, document, or CI gate response through `bin/fm-no-mistakes-review.sh respond` rather than calling `no-mistakes axi respond` directly.
 7. After CI is green, require `bin/fm-no-mistakes-review.sh audit-ready` to emit `ready:` before reporting the PR ready; the script's header and `--help` own the response formats, ledger contract, and readiness rules.
 
 ### The `full-ci` label
@@ -101,7 +101,7 @@ It has the knowledge-placement rules that keep `AGENTS.md` from regrowing after 
 Firstmate adds this skill's load line to firstmate-repo briefs by hand; the [coding-guidelines skill](.agents/skills/firstmate-coding-guidelines/SKILL.md#trigger-hygiene) owns the scaffold's detection limits.
 A crewmate picking up such a brief should load the skill even if the brief predates this instruction.
 When supervising live crewmates, keep firstmate's own long validation or build commands in the background so watcher wakes can still be handled.
-Crewmate validation follows the installed no-mistakes version's SKILL.md and live `axi` help for general gate mechanics, while `bin/fm-no-mistakes-review.sh` exclusively owns review responses and the final readiness audit.
+Crewmate validation follows the installed no-mistakes version's SKILL.md and live `axi` help for general gate mechanics, while `bin/fm-no-mistakes-review.sh` exclusively owns review, document, and CI gate responses and the final readiness audit.
 Firstmate's wrapper still matters: crewmates route every `ask-user` finding to firstmate, which applies `ask-user-authority`, and crewmates never pass `--yes` or `-y` because either flag bypasses that check and any required captain escalation.
 [`docs/configuration.md`](docs/configuration.md#gate-defaults-no-mistakesyaml) owns the tracked `.no-mistakes.yaml` gate defaults.
 The `firstmate-coding-guidelines` skill owns the rule that local no-mistakes Test stays intent-targeted rather than configuring `commands.test`.

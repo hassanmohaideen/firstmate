@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Guard every Firstmate-owned no-mistakes review response and audit review
-# readiness against an append-preserving disposition ledger.
+# Guard every Firstmate-owned no-mistakes review, document, and CI gate response
+# and audit review readiness against an append-preserving disposition ledger.
 #
 # This executable is the single authoritative owner of the review-response
 # state machine, ledger schema, storage path, public no-mistakes queries, and
@@ -46,7 +46,9 @@
 # The pipeline validates in an isolated per-run repository, so the authoritative
 # head reported by axi status can be a fix commit this worktree never fetched.
 # Before verifying run context, the guard makes that head resolvable locally by
-# importing the missing objects READ-ONLY from the no-mistakes per-run object
+# importing the missing objects READ-ONLY, by the head's full object name resolved
+# in that store (axi status prints an abbreviated head, and git fetches an
+# unreferenced commit only by its full name), from the no-mistakes per-run object
 # store (~/.no-mistakes/repos/<hash>.git, overridable with FM_NM_REPOS_DIR) into
 # this worktree's object database. It never writes to that store, never moves a
 # local branch, and never contacts the network; if the head cannot be resolved
@@ -57,13 +59,45 @@
 # when axi status branch_sync reports state pipeline_owned for this exact run, a
 # clean local branch still at the run's submitted_head, and a pipeline
 # current_head equal to the public head; any other head refuses as stale.
-# Only review-step findings are mapped; a finding from another step (e.g. ci) is
-# refused as an unknown finding.
+#
+# Gate steps.
+# The guarded finding gates are the review, document, and ci steps. respond
+# answers the step the state store records parked at awaiting_approval or
+# fix_review for the current run; with none parked it answers the furthest of
+# ci and document this guard already answered for the run (so a replay of a
+# landed response reconciles against its own step), else review, so an unparked
+# review keeps its refusals. A parked gate of any other step, or more than one
+# parked gate, refuses. Finding IDs are the parked step's current round IDs
+# (review IDs such as review-r1-1, document slugs, ci-N); an ID from another
+# step is refused as unknown. A question-<id> row is not a finding: it is settled
+# by `no-mistakes axi answer`, outside this guard, and is a decision to escalate.
+# Review keeps the log-first round model described above; document and ci rounds
+# are read from the state store only. Every rule below - uniform choice,
+# receipts, authoritative resolution, dispositions, fix confirmation against
+# the step's next round - applies per step with these differences:
+#   - each non-review step has its own ledger and receipts (paths below);
+#   - the stale-head coverage rule is review-only, because later pipeline
+#     commits are covered by review, not by document or ci;
+#   - a non-review fix whose identical finding survives into the next round
+#     (ci IDs and descriptions repeat every round) stops blocking readiness once
+#     that next-round finding carries its own landed guarded disposition or that
+#     round resolved as daemon; a surviving review fix always refuses;
+#   - a non-review round closed by no-mistakes itself - one recorded with the
+#     auto_fix selection source (a ci auto-fix) or with no recorded decision (a
+#     re-run check or an active ci monitor) - resolves as daemon and needs
+#     no disposition, while every round resolved by a human decision must be
+#     accounted by a landed guarded response, so a direct `axi respond` to a
+#     document or ci gate refuses readiness as out-of-band.
 # It invokes the underlying whole-step response only after every finding in the
-# current review result has one explicit, uniform choice:
-#   --fix     -> no-mistakes axi respond --step review --action fix --findings ...
-#   --approve -> no-mistakes axi respond --step review --action approve
-#   --reject  -> no-mistakes axi respond --step review --action skip
+# current round of the parked step has one explicit, uniform choice:
+#   --fix     -> no-mistakes axi respond --step <step> --action fix --findings ...
+#                [--ignore <the round's informational no-op IDs>]
+#   --approve -> no-mistakes axi respond --step <step> --action approve
+#   --reject  -> no-mistakes axi respond --step <step> --action skip
+# no-mistakes (v1.90.0+) refuses a fix unless every finding the gate shows,
+# informational no-op findings included, is in --findings or --ignore, so --fix
+# names every current actionable finding and declines every no-op one; approve
+# and skip take no finding list.
 # A partial set, duplicate ID, unknown ID, or mixed choice is refused before the
 # underlying response command and before any ledger write.
 #
@@ -95,6 +129,8 @@
 # Response boundary.
 # Each response for a run and round is governed by a durable receipt at:
 #   <project-worktree>/.no-mistakes/.firstmate-review-receipt.<run-id>.<round>.json
+# for review, and for a document or ci round at:
+#   <project-worktree>/.no-mistakes/.firstmate-gate-receipt.<step>.<run-id>.<round>.json
 # written only by same-directory atomic rename in this exact version-2 shape:
 #   {"version":2,"run":"<run-id>","branch":"<branch>","round":<integer>,
 #   "action":"fix"|"approve"|"reject","findings":["<id>",...],
@@ -134,6 +170,9 @@
 #
 # The ledger is JSON at:
 #   <project-worktree>/.no-mistakes/firstmate-review-ledger.json
+# for review, and for a document or ci step at (created only when that step is
+# first answered):
+#   <project-worktree>/.no-mistakes/firstmate-gate-ledger.<step>.json
 # Its exact version-1 record shape is:
 #   {"version":1,"runs":[{"id":"<run-id>","branch":"<branch>",
 #   "rounds":[{"round":<integer>,"head":"<commit>"|null,
@@ -196,6 +235,7 @@
 # unparsable, the command exits nonzero with an actionable diagnostic.
 # Successful respond output is:
 #   recorded: run=<run-id> round=<integer> action=<fix|approve|reject> findings=<id,...>
+# with a trailing " step=<document|ci>" for a non-review gate.
 # Successful audit-ready output is:
 #   ready: <https-pr-url> run=<run-id> branch=<branch> head=<commit>
 # Refusals exit nonzero and begin "fm-no-mistakes-review.sh: REFUSED:" on stderr.
@@ -337,8 +377,7 @@ require_safe_run_id() {
   esac
 }
 
-capture_public_history() {
-  local declared table_count actual_run
+capture_status() {
   if ! CAPTURE_STATUS=$(nm_cli axi status); then
     die "no-mistakes axi status failed; validation state was not changed"
   fi
@@ -352,6 +391,61 @@ capture_public_history() {
   require_safe_run_id
   [ -n "$CAPTURE_BRANCH" ] || die "axi status omitted the validation branch for run $CAPTURE_RUN_ID"
   [ -n "$CAPTURE_HEAD" ] || die "axi status omitted the validation head for run $CAPTURE_RUN_ID"
+}
+
+use_step() {  # <step>; selects the gate step whose ledger and receipts are in use
+  STEP=$1
+  case "$STEP" in
+    review) LEDGER="$STATE_DIR/firstmate-review-ledger.json" ;;
+    document|ci) LEDGER="$STATE_DIR/firstmate-gate-ledger.$STEP.json" ;;
+    *) die "internal error: $STEP is not a guarded gate step" ;;
+  esac
+}
+
+select_gate_step() {
+  # Selects the step parked at a response gate for this run from no-mistakes'
+  # durable record, READ-ONLY. With none parked it selects the furthest pipeline
+  # step this guard has answered for the run, so a replay of a landed response
+  # reconciles against its own step, and otherwise review, so review's own
+  # not-parked refusals apply unchanged.
+  local parked count step f
+  parked=$(sqlite3 -readonly -cmd '.timeout 2000' "$NM_STATE_DB" "
+      SELECT DISTINCT step_name FROM step_results
+       WHERE run_id = '$CAPTURE_RUN_ID' AND status IN ('awaiting_approval', 'fix_review')
+       ORDER BY step_name;" 2>/dev/null) \
+    || die "cannot read the parked gate for run $CAPTURE_RUN_ID from the no-mistakes state store"
+  count=$(printf '%s' "$parked" | grep -c . || true)
+  if [ "$count" -eq 0 ]; then
+    for step in ci document; do
+      for f in "$STATE_DIR"/.firstmate-gate-receipt."$step"."$CAPTURE_RUN_ID".*.json; do
+        if [ -e "$f" ]; then use_step "$step"; return 0; fi
+      done
+    done
+    use_step review
+    return 0
+  fi
+  [ "$count" -eq 1 ] \
+    || die "run $CAPTURE_RUN_ID has more than one parked gate ($(printf '%s' "$parked" | tr '\n' ' ')); a response would be ambiguous"
+  case "$parked" in
+    review|document|ci) use_step "$parked" ;;
+    *) die "run $CAPTURE_RUN_ID is parked at the $parked gate, which is not a guarded finding gate (review, document, ci); escalate it to firstmate" ;;
+  esac
+}
+
+capture_public_history() {
+  capture_status
+  capture_step_model
+}
+
+capture_step_model() {
+  local declared table_count actual_run
+  if [ "$STEP" != review ]; then
+    # A non-review round's response eligibility and readiness are decided by its
+    # authoritative resolution, so the model is read in any step state.
+    capture_review_model_from_state_store any-status
+    validate_model
+    return 0
+  fi
 
   if ! CAPTURE_LOGS=$(nm_cli axi logs --run "$CAPTURE_RUN_ID" --step review --full); then
     die "full public review history is unavailable for run $CAPTURE_RUN_ID"
@@ -379,13 +473,14 @@ capture_public_history() {
       # Informational findings (action "no-op") never gate a review and require no
       # disposition; drop them so a round holds only actionable findings.
       def actionable: .findings = [(.findings // [])[] | select(.action != "no-op")];
+      def noop_ids($result): [($result.findings // [])[] | select(.action == "no-op") | .id];
       (split("\n") | map(outer_decode)) as $lines
       | ([range(0; $lines | length) as $i
           | ($lines[$i] | review_object) as $candidate
           | select(($candidate | type) == "object"
                    and ($candidate | has("findings"))
                    and (($candidate.findings | type) == "array"))
-          | {line: $i, result: ($candidate | actionable)}]) as $events
+          | {line: $i, result: ($candidate | actionable), noop_ids: noop_ids($candidate)}]) as $events
       | {
           run: {id: $id, branch: $branch, head: $head},
           rounds: [range(0; $events | length) as $n
@@ -393,6 +488,7 @@ capture_public_history() {
             | (($events[$n + 1].line // ($lines | length))) as $next
             | {
                 result: $event.result,
+                noop_ids: $event.noop_ids,
                 fix_completed_after: any(
                   $lines[($event.line + 1):$next][]?;
                   type == "string" and startswith("committed agent fixes: no-mistakes(review):")
@@ -411,14 +507,17 @@ capture_public_history() {
   if [ "$(printf '%s' "$CAPTURE_MODEL" | jq '.rounds | length')" -eq 0 ]; then
     capture_review_model_from_state_store
   fi
+  validate_model
+}
 
+validate_model() {
   printf '%s' "$CAPTURE_MODEL" | jq -e '
     (.rounds | length) > 0
     and all(.rounds[];
       (.result.findings | type) == "array"
       and all(.result.findings[];
         type == "object" and (.id | type) == "string" and (.id | length) > 0))
-  ' >/dev/null 2>&1 || die "review result for run $CAPTURE_RUN_ID contains no complete structured review result or has malformed findings"
+  ' >/dev/null 2>&1 || die "$STEP result for run $CAPTURE_RUN_ID contains no complete structured $STEP result or has malformed findings"
 }
 
 store_ready_or_die() {
@@ -428,56 +527,62 @@ store_ready_or_die() {
     || die "the no-mistakes review record store is absent at $NM_STATE_DB; cannot verify run $CAPTURE_RUN_ID"
 }
 
-capture_review_model_from_state_store() {
-  # Prose-log fallback source for the structured per-round review model. no-mistakes
-  # records every review round's authoritative structured result (the same JSON
-  # object a structured-log agent echoes to the review log) in its own state store,
-  # so when the review log carries no per-round object the guard reads the identical
-  # round model from that store. The read is strictly READ-ONLY (sqlite3 -readonly).
-  # It refuses closed when the tool, store, or a completed review record is
-  # genuinely absent, so a missing or in-progress review is never mistaken for a
-  # clean pass.
-  local srid rstatus rounds_json
+capture_review_model_from_state_store() {  # [any-status]
+  # Prose-log fallback source for the structured per-round review model, and the
+  # only source for a document or ci round model. no-mistakes records every round's
+  # authoritative structured result (the same JSON object a structured-log review
+  # agent echoes to the review log) in its own state store, so the guard reads the
+  # identical round model from that store. The read is strictly READ-ONLY
+  # (sqlite3 -readonly). It refuses closed when the tool, store, or a completed
+  # record is genuinely absent, so a missing or in-progress review is never
+  # mistaken for a clean pass. any-status (readiness of a non-review step) accepts
+  # a step in any state, because those rounds are audited by their resolution.
+  local any_status=${1:-} srid rstatus rounds_json
   store_ready_or_die
   # A brief busy timeout tolerates a transient lock from a concurrent writer rather
   # than refusing spuriously; the store is WAL, so read-only readers do not block.
   srid=$(sqlite3 -readonly -cmd '.timeout 2000' "$NM_STATE_DB" \
-    "SELECT id FROM step_results WHERE run_id='$CAPTURE_RUN_ID' AND step_name='review' ORDER BY rowid DESC LIMIT 1;" 2>/dev/null) \
-    || die "cannot read the review record for run $CAPTURE_RUN_ID from the no-mistakes state store"
+    "SELECT id FROM step_results WHERE run_id='$CAPTURE_RUN_ID' AND step_name='$STEP' ORDER BY rowid DESC LIMIT 1;" 2>/dev/null) \
+    || die "cannot read the $STEP record for run $CAPTURE_RUN_ID from the no-mistakes state store"
   [ -n "$srid" ] \
-    || die "the no-mistakes state store has no review step for run $CAPTURE_RUN_ID; the review result is missing"
+    || die "the no-mistakes state store has no $STEP step for run $CAPTURE_RUN_ID; the $STEP result is missing"
   rstatus=$(sqlite3 -readonly -cmd '.timeout 2000' "$NM_STATE_DB" \
     "SELECT status FROM step_results WHERE id='$srid';" 2>/dev/null) \
-    || die "cannot read the review status for run $CAPTURE_RUN_ID from the no-mistakes state store"
+    || die "cannot read the $STEP status for run $CAPTURE_RUN_ID from the no-mistakes state store"
   # awaiting_approval and fix_review are parked gates whose latest round carries the
   # result to answer; completed and skipped steps have finished every round.
-  case "$rstatus" in
-    completed|skipped|awaiting_approval|fix_review) ;;
-    *) die "review step for run $CAPTURE_RUN_ID has not produced a complete result (state: ${rstatus:-unknown}); refusing an incomplete or in-progress review" ;;
+  case "$any_status:$rstatus" in
+    any-status:*|*:completed|*:skipped|*:awaiting_approval|*:fix_review) ;;
+    *) die "$STEP step for run $CAPTURE_RUN_ID has not produced a complete result (state: ${rstatus:-unknown}); refusing an incomplete or in-progress $STEP" ;;
   esac
   rounds_json=$(sqlite3 -readonly -cmd '.timeout 2000' -json "$NM_STATE_DB" \
     "SELECT round, trigger_type, findings_json FROM step_rounds WHERE step_result_id='$srid' ORDER BY round;" 2>/dev/null) \
-    || die "cannot read the review rounds for run $CAPTURE_RUN_ID from the no-mistakes state store"
+    || die "cannot read the $STEP rounds for run $CAPTURE_RUN_ID from the no-mistakes state store"
   [ -n "$rounds_json" ] && [ "$rounds_json" != "[]" ] \
-    || die "the no-mistakes state store has no recorded review rounds for run $CAPTURE_RUN_ID; the review result is missing or incomplete"
+    || die "the no-mistakes state store has no recorded $STEP rounds for run $CAPTURE_RUN_ID; the $STEP result is missing or incomplete"
   # Build the identical round model the structured-log path produces: one round per
-  # recorded review round, actionable findings only, and fix_completed_after true
-  # when the next round was triggered by a committed fix.
+  # recorded round, actionable findings only, and fix_completed_after true when the
+  # next round was triggered by a committed fix. A document or ci round can carry no
+  # result object (for example a ci round whose checks all passed); it has no
+  # findings. A review round must always carry one.
   CAPTURE_MODEL=$(printf '%s' "$rounds_json" | jq -c \
-    --arg id "$CAPTURE_RUN_ID" --arg branch "$CAPTURE_BRANCH" --arg head "$CAPTURE_HEAD" '
+    --arg id "$CAPTURE_RUN_ID" --arg branch "$CAPTURE_BRANCH" --arg head "$CAPTURE_HEAD" --arg step "$STEP" '
       def actionable: .findings = [(.findings // [])[] | select(.action != "no-op")];
       . as $rows
       | {
           run: {id: $id, branch: $branch, head: $head},
           rounds: [range(0; $rows | length) as $i
-            | ($rows[$i].findings_json | fromjson | actionable) as $result
+            | ((if $step == "review" then $rows[$i].findings_json else ($rows[$i].findings_json // "{}") end)
+                | fromjson) as $raw
+            | ($raw | actionable) as $result
             | {
                 result: $result,
+                noop_ids: [($raw.findings // [])[] | select(.action == "no-op") | .id],
                 fix_completed_after: (($i + 1) < ($rows | length)
                   and ((["auto_fix", "user_fix"] | index($rows[$i + 1].trigger_type)) != null))
               }]
         }') \
-    || die "the recorded review result for run $CAPTURE_RUN_ID is not parseable structured output"
+    || die "the recorded $STEP result for run $CAPTURE_RUN_ID is not parseable structured output"
 }
 
 import_public_head() {
@@ -487,19 +592,21 @@ import_public_head() {
   # worktree's object database via a local fetch; it never writes to that repo,
   # never moves a local branch, and never contacts the network. Returns 0 once the
   # head resolves locally, nonzero if it cannot be found in the worktree or store.
-  local head=$1 repo
+  local head=$1 repo full
   git rev-parse --verify --quiet "${head}^{commit}" >/dev/null 2>&1 && return 0
   [ -d "$NM_REPOS_DIR" ] || return 1
   for repo in "$NM_REPOS_DIR"/*.git; do
     [ -d "$repo" ] || continue
-    git --git-dir="$repo" cat-file -e "${head}^{commit}" 2>/dev/null || continue
+    # Resolve the possibly abbreviated status head to its full object name in this
+    # store first: git fetches an unreferenced commit only by its full name.
+    full=$(git --git-dir="$repo" rev-parse --verify --quiet "${head}^{commit}" 2>/dev/null) || continue
     # This per-run store holds the object. Import it without creating a local ref
     # or touching HEAD: fetch the exact commit (a reachable-SHA fetch over the
     # local protocol), falling back to the run branch that carries it.
     git -c protocol.file.allow=always \
         -c uploadpack.allowAnySHA1InWant=true \
         -c uploadpack.allowReachableSHA1InWant=true \
-        fetch --no-tags --no-write-fetch-head --quiet "$repo" "$head" 2>/dev/null || true
+        fetch --no-tags --no-write-fetch-head --quiet "$repo" "$full" 2>/dev/null || true
     git rev-parse --verify --quiet "${head}^{commit}" >/dev/null 2>&1 && return 0
     if [ -n "$CAPTURE_BRANCH" ] \
        && git --git-dir="$repo" show-ref --verify --quiet "refs/heads/$CAPTURE_BRANCH"; then
@@ -605,13 +712,15 @@ validate_selection() {
   [ "$duplicate_count" -eq 0 ] || die "$kind finding list contains duplicate IDs"
   current=$(current_ids_json)
   duplicate_count=$(printf '%s' "$current" | jq 'length - (unique | length)')
-  [ "$duplicate_count" -eq 0 ] || die "current review contains duplicate finding IDs; response would be ambiguous"
+  [ "$duplicate_count" -eq 0 ] || die "current $STEP round contains duplicate finding IDs; response would be ambiguous"
   omitted=$(jq -n --argjson current "$current" --argjson selected "$selected" '$current - $selected')
   extras=$(jq -n --argjson current "$current" --argjson selected "$selected" '$selected - $current')
   if [ "$(printf '%s' "$omitted" | jq 'length')" -gt 0 ] || [ "$(printf '%s' "$extras" | jq 'length')" -gt 0 ]; then
     printf '%s\n' "$omitted" | jq -r '.[] | "omitted finding: \(.)"' >&2
     printf '%s\n' "$extras" | jq -r '.[] | "unknown finding: \(.)"' >&2
-    die "the explicit $kind set must account for every current finding; the underlying whole-review response was not invoked"
+    printf '%s\n' "$extras" | jq -r '.[] | select(startswith("question-"))
+      | "\(.) is a reviewer question, not a finding: it is settled by no-mistakes axi answer; escalate it to firstmate"' >&2
+    die "the explicit $kind set must account for every current $STEP finding; the underlying whole-step response was not invoked"
   fi
   SELECTED_JSON=$selected
 }
@@ -724,11 +833,17 @@ ledger_mutate() {
 }
 
 prepare_work_files() {
+  # Allocates this invocation's work files once, then binds them to the selected
+  # step's model and ledger.
   mkdir -p "$STATE_DIR"
-  WORK_FILE=$(mktemp "$STATE_DIR/.firstmate-review-ledger.work.XXXXXX") \
-    || die "cannot allocate an atomic ledger work file"
-  MODEL_FILE=$(mktemp "$STATE_DIR/.firstmate-review-model.XXXXXX") \
-    || die "cannot allocate an atomic review-history work file"
+  if [ -z "$WORK_FILE" ]; then
+    WORK_FILE=$(mktemp "$STATE_DIR/.firstmate-review-ledger.work.XXXXXX") \
+      || die "cannot allocate an atomic ledger work file"
+  fi
+  if [ -z "$MODEL_FILE" ]; then
+    MODEL_FILE=$(mktemp "$STATE_DIR/.firstmate-review-model.XXXXXX") \
+      || die "cannot allocate an atomic review-history work file"
+  fi
   printf '%s\n' "$CAPTURE_MODEL" > "$MODEL_FILE"
   if [ ! -e "$LEDGER" ]; then
     # Atomic create so a concurrent initializer cannot be clobbered; if another
@@ -746,7 +861,7 @@ sync_ledger() {
 
 _sync_ledger_apply() {
   local errors
-  errors=$(jq -r --slurpfile model "$MODEL_FILE" '
+  errors=$(jq -r --slurpfile model "$MODEL_FILE" --arg step "$STEP" '
     # Ledgers written before informational filtering preserved rounds WITH no-op
     # findings; compare both sides in actionable form so such a round stays
     # consistent with its no-op-filtered rebuild.
@@ -765,7 +880,7 @@ _sync_ledger_apply() {
         | select($matches[0].rounds[$i].fix_completed_after == true
         and $m.rounds[$i].fix_completed_after != true)] | length) > 0 then
         "public review history lost a preserved fix-round completion for run \($m.run.id)"
-      elif ($matches | length) == 1
+      elif $step == "review" and ($matches | length) == 1
         and ($matches[0].rounds | length) == ($m.rounds | length)
         and ($matches[0].rounds | length) > 0
         and $matches[0].rounds[-1].head != $m.run.head then
@@ -852,41 +967,47 @@ review_round_resolution() {  # <round>; sets RESOLUTION (see "Authoritative revi
              rd.selected_finding_ids AS selected, rd.findings_json AS findings
         FROM step_rounds rd JOIN step_results sr ON sr.id = rd.step_result_id
        WHERE sr.id = (SELECT id FROM step_results
-                       WHERE run_id = '$CAPTURE_RUN_ID' AND step_name = 'review'
+                       WHERE run_id = '$CAPTURE_RUN_ID' AND step_name = '$STEP'
                        ORDER BY rowid DESC LIMIT 1)
        ORDER BY rd.round;" 2>/dev/null); then
     return 0
   fi
   if [ -z "$rows" ] || [ "$rows" = "[]" ]; then
-    RESOLUTION="unknown:the no-mistakes state store has no review rounds for run $CAPTURE_RUN_ID"
+    RESOLUTION="unknown:the no-mistakes state store has no $STEP rounds for run $CAPTURE_RUN_ID"
     return 0
   fi
   model_ids=$(printf '%s' "$CAPTURE_MODEL" | jq -c --argjson round "$round" \
     '[(.rounds[$round - 1].result.findings // [])[].id] | sort') || return 0
-  RESOLUTION=$(printf '%s' "$rows" | jq -r --argjson round "$round" --argjson model_ids "$model_ids" '
+  RESOLUTION=$(printf '%s' "$rows" | jq -r --argjson round "$round" --argjson model_ids "$model_ids" --arg step "$STEP" '
     def ids: [((. // "{}") | fromjson | .findings // [])[] | select(.action != "no-op") | .id] | sort;
     def gate: . == "awaiting_approval" or . == "fix_review";
     . as $rows
     | ($rows | map(.round) | max) as $latest
     | [$rows[] | select(.round == $round)] as $match
     | if ($match | length) != 1 then
-        "unknown:the no-mistakes store has no unique review round \($round) for this run"
+        "unknown:the no-mistakes store has no unique \($step) round \($round) for this run"
       else
         $match[0] as $r
         | ($r.round < $latest) as $later
         | if ($r.findings | ids) != $model_ids then
-            "unknown:no-mistakes review round \($round) does not match round \($round) of the public review history"
+            "unknown:no-mistakes \($step) round \($round) does not match round \($round) of the public \($step) history"
           elif $r.source == "user" then
             (($r.selected // "null") | fromjson) as $sel
             | if ($sel | type) == "array" and ($sel | length) > 0
               then "fix:" + ($sel | map(tostring) | sort | join(","))
               else "unknown:no-mistakes recorded a fix for round \($round) without its finding IDs" end
-          elif $r.source == "auto_fix" then "auto_fix"
+          elif $r.source == "auto_fix" then
+            if $step == "review" then "auto_fix" else "daemon" end
           elif $r.source == "user_declined" then
             if $later or $r.status == "completed" then "approve"
             elif $r.status == "skipped" then "skip"
             elif $r.status == "failed" then "abort"
             else "transient" end
+          elif $r.source == null and $step != "review" then
+            # A document or ci round not parked at a gate with no recorded decision
+            # is resolved or still driven by no-mistakes itself (a ci auto-fix, a
+            # re-run check, an active ci monitor) and needs no disposition.
+            if (($later | not) and ($r.status | gate)) then "pending" else "daemon" end
           elif $r.source == null then
             if $later then
               "unknown:no-mistakes review round \($round) has a later round but no recorded decision"
@@ -920,7 +1041,11 @@ refuse_unmatched_resolution() {  # <round> <action>; dies for any non-matching R
 
 receipt_file() {  # <round>
   require_safe_run_id
-  printf '%s/.firstmate-review-receipt.%s.%s.json' "$STATE_DIR" "$CAPTURE_RUN_ID" "$1"
+  if [ "$STEP" = review ]; then
+    printf '%s/.firstmate-review-receipt.%s.%s.json' "$STATE_DIR" "$CAPTURE_RUN_ID" "$1"
+  else
+    printf '%s/.firstmate-gate-receipt.%s.%s.%s.json' "$STATE_DIR" "$STEP" "$CAPTURE_RUN_ID" "$1"
+  fi
 }
 
 read_receipt() {  # <round>; prints the receipt JSON, or nothing when absent
@@ -1024,7 +1149,11 @@ confirm_fix_round() {  # <round>; refreshes history so a re-review already prese
     | .dispositions[] | select(.state == "survived_unchanged")
     | "finding \(.finding_id) fix is survived_unchanged, not fixed_and_confirmed"
   ' "$LEDGER") || die "cannot verify completed fixes"
-  [ -z "$survived" ] || die "$survived"
+  if [ -n "$survived" ] && [ "$STEP" = review ]; then die "$survived"; fi
+  if [ -n "$survived" ]; then
+    printf '%s: %s; answer the identical finding in the next %s round through this guard (or let no-mistakes resolve that round) before readiness.\n' \
+      "$SCRIPT_NAME" "$(printf '%s' "$survived" | tr '\n' ';')" "$STEP" >&2
+  fi
   pending=$(jq -r --arg run "$CAPTURE_RUN_ID" --argjson round "$round" '
     [.runs[] | select(.id == $run) | .rounds[] | select(.round == $round)
      | .dispositions[] | select(.state == "requested")] | length
@@ -1096,15 +1225,20 @@ launch_response_client() {  # <round> <kind> <findings-csv> <instructions> <atte
   # waits, without contacting no-mistakes, until this attempt's receipt names its
   # PID, and exits without responding if this guard dies first or the
   # authorization does not arrive. It runs with the lock descriptor closed.
-  local round=$1 kind=$2 selected_csv=$3 instructions=$4 attempt=$5 receipt
+  local round=$1 kind=$2 selected_csv=$3 instructions=$4 attempt=$5 receipt noop_csv
   receipt=$(receipt_file "$round")
   command -v ps >/dev/null 2>&1 || die "ps is required to record the response client identity"
   DRIVE_LOG=$(mktemp "$STATE_DIR/.firstmate-review-drive.XXXXXX") \
     || die "cannot allocate a response drive log"
-  set -- "$NM" axi respond --step review
+  set -- "$NM" axi respond --step "$STEP"
   case "$kind" in
     fix)
+      # no-mistakes v1.90.0+ refuses a fix unless every finding the gate shows is in
+      # --findings or --ignore, informational no-op findings included.
+      noop_csv=$(printf '%s' "$CAPTURE_MODEL" | jq -r '.rounds[-1].noop_ids // [] | join(",")') \
+        || die "cannot read the current informational findings"
       set -- "$@" --action fix --findings "$selected_csv"
+      [ -z "$noop_csv" ] || set -- "$@" --ignore "$noop_csv"
       [ -z "$instructions" ] || set -- "$@" --instructions "$instructions"
       ;;
     approve) set -- "$@" --action approve ;;
@@ -1188,6 +1322,11 @@ settle_response() {  # <round> <kind> <findings-csv>; leaves the final RESOLUTIO
   review_round_resolution "$round"
 }
 
+report_recorded() {  # <round> <kind> <findings-csv>
+  printf 'recorded: run=%s round=%s action=%s findings=%s%s\n' \
+    "$CAPTURE_RUN_ID" "$1" "$2" "$3" "$([ "$STEP" = review ] || printf ' step=%s' "$STEP")"
+}
+
 respond() {
   local fix='' approve='' reject='' instructions='' want='' kind='' raw='' selected_csv round head_ok modes=0 attempt r drive_tail=''
   shift
@@ -1224,17 +1363,19 @@ respond() {
 
   command -v "$NM" >/dev/null 2>&1 || die "no-mistakes command is unavailable"
   command -v jq >/dev/null 2>&1 || die "jq is required"
-  capture_public_history
+  capture_status
+  store_ready_or_die
+  select_gate_step
+  capture_step_model
   validate_capture_context
   validate_selection "$kind" "$raw"
-  store_ready_or_die
   prepare_work_files
   sync_ledger
   round=$(current_round_number)
   head_ok=$(jq -r --arg run "$CAPTURE_RUN_ID" --argjson round "$round" '
     [.runs[] | select(.id == $run) | .rounds[] | select(.round == $round) | select(.head != null)] | length
   ' "$LEDGER") || die "cannot inspect current ledger round"
-  [ "$head_ok" = 1 ] || die "current review round has no exact head context"
+  [ "$head_ok" = 1 ] || die "current $STEP round has no exact head context"
   selected_csv=$(printf '%s' "$SELECTED_JSON" | jq -r 'join(",")')
 
   # Every earlier round's receipt must already be authoritatively resolved.
@@ -1252,8 +1393,7 @@ respond() {
       [ "$RECEIPT_ACTION" = "$kind" ] && [ "$(sorted_csv "$RECEIPT_FINDINGS")" = "$(sorted_csv "$selected_csv")" ] \
         || die "run $CAPTURE_RUN_ID round $round is already resolved by the recorded $RECEIPT_ACTION response (findings=$RECEIPT_FINDINGS); a different response cannot be applied"
       [ "$kind" != fix ] || confirm_fix_round "$round"
-      printf 'recorded: run=%s round=%s action=%s findings=%s\n' \
-        "$CAPTURE_RUN_ID" "$round" "$kind" "$selected_csv"
+      report_recorded "$round" "$kind" "$selected_csv"
       return 0
       ;;
     retry) attempt=$RECONCILE_ATTEMPT ;;
@@ -1288,8 +1428,7 @@ respond() {
     write_receipt "$round" landed "$kind" "$selected_csv" "$attempt" "$CAPTURE_HEAD" "$CLIENT_ID_PID" "$CLIENT_START"
     finalize_disposition "$round" "$kind"
     [ "$kind" != fix ] || confirm_fix_round "$round"
-    printf 'recorded: run=%s round=%s action=%s findings=%s\n' \
-      "$CAPTURE_RUN_ID" "$round" "$kind" "$selected_csv"
+    report_recorded "$round" "$kind" "$selected_csv"
     return 0
   fi
 
@@ -1396,18 +1535,20 @@ require_public_green_ci() {
   esac
 }
 
-audit_ready() {
-  local errors ci_logs marker
-  command -v "$NM" >/dev/null 2>&1 || die "no-mistakes command is unavailable"
-  command -v jq >/dev/null 2>&1 || die "jq is required"
-  capture_public_history
-  validate_capture_context
-  store_ready_or_die
-  prepare_work_files
-  sync_ledger
-  reconcile_all_rounds_for_audit "$(current_round_number)"
-
-  errors=$(jq -r --arg run "$CAPTURE_RUN_ID" --arg branch "$CAPTURE_BRANCH" '
+audit_ledger_or_die() {  # <required-rounds-json|null> [daemon-rounds-json]; audits the selected step's ledger
+  local errors
+  errors=$(jq -r --arg run "$CAPTURE_RUN_ID" --arg branch "$CAPTURE_BRANCH" --argjson required "$1" \
+    --argjson daemon "${2:-null}" '
+    # required is null (every round, review) or the rounds that must be accounted.
+    def required: . as $n | $required == null or ($required | index($n)) != null;
+    # daemon is null for review, whose survived fix always refuses. For a document
+    # or ci round it lists the rounds no-mistakes resolved itself: a survived fix is
+    # then accounted once its identical finding in the next round carries its own
+    # landed disposition or that next round resolved as daemon.
+    def survivor_accounted($rounds; $round; $finding):
+      $daemon != null
+      and ((($daemon | index($round + 1)) != null)
+        or any($rounds[] | select(.round == $round + 1) | .dispositions[]?; .finding == $finding));
     (.runs | map(select(.id == $run))) as $matches
     | if ($matches | length) != 1 then
         ["missing or duplicate ledger run for \($run)"]
@@ -1422,9 +1563,11 @@ audit_ready() {
               | ([$round.result.findings[].id] | group_by(.)[] | select(length > 1) | .[0]) as $duplicate
               | "round \($round.round) has duplicate finding ID \($duplicate)"),
             ($r.rounds[]
+              | select(.round | required)
               | select((.result.findings | length) > 0 and (.head == null or (.head | type) != "string" or (.head | length) == 0))
               | "round \(.round) has findings but no exact head context"),
             ($r.rounds[]
+              | select(.round | required)
               | . as $round
               | $round.result.findings[]
               | . as $finding
@@ -1446,6 +1589,8 @@ audit_ready() {
                   "round \($round.round) finding \($d.finding_id) has contradictory disposition kind \($d.kind)"
                 elif $d.kind == "fix" and $d.state == "requested" then
                   "round \($round.round) finding \($d.finding_id) was merely requested for fix and is unconfirmed"
+                elif $d.kind == "fix" and $d.state == "survived_unchanged"
+                  and survivor_accounted($r.rounds; $round.round; $d.finding) then empty
                 elif $d.kind == "fix" and $d.state == "survived_unchanged" then
                   "round \($round.round) finding \($d.finding_id) survived unchanged after its fix round"
                 elif $d.kind == "fix" and $d.state != "fixed_and_confirmed" then
@@ -1473,9 +1618,74 @@ audit_ready() {
   ' "$LEDGER") || die "cannot audit the disposition ledger"
   if [ -n "$errors" ]; then
     printf '%s\n' "$errors" >&2
-    die "review findings are not fully and unambiguously accounted"
+    die "$STEP findings are not fully and unambiguously accounted"
   fi
+}
+
+audit_gate_step() {  # <document|ci>; readiness accounting for one non-review gate step
+  # Every round no-mistakes resolved by a human decision must be accounted by a
+  # landed guarded response; a round it closed itself needs nothing; an open gate
+  # refuses. Reads the store READ-ONLY and writes this step's ledger only when a
+  # guarded response for it already exists.
+  local rounds round required='[]' daemon='[]' have_record=0
+  use_step "$1"
+  rounds=$(sqlite3 -readonly -cmd '.timeout 2000' "$NM_STATE_DB" "
+      SELECT COUNT(*) FROM step_rounds WHERE step_result_id = (
+        SELECT id FROM step_results WHERE run_id = '$CAPTURE_RUN_ID' AND step_name = '$STEP'
+         ORDER BY rowid DESC LIMIT 1);" 2>/dev/null) \
+    || die "cannot read the $STEP rounds for run $CAPTURE_RUN_ID from the no-mistakes state store"
+  [ ! -e "$LEDGER" ] || have_record=1
+  for round in "$STATE_DIR"/.firstmate-gate-receipt."$STEP"."$CAPTURE_RUN_ID".*.json; do
+    [ ! -e "$round" ] || have_record=1
+  done
+  if [ "${rounds:-0}" -eq 0 ]; then
+    [ "$have_record" -eq 0 ] || ! jq -e --arg run "$CAPTURE_RUN_ID" 'any(.runs[]?; .id == $run)' "$LEDGER" >/dev/null 2>&1 \
+      || die "the $STEP ledger records run $CAPTURE_RUN_ID but the no-mistakes state store has no $STEP rounds for it"
+    return 0
+  fi
+  capture_review_model_from_state_store any-status
+  validate_model
+  if [ "$have_record" -eq 1 ]; then
+    prepare_work_files
+    sync_ledger
+    reconcile_all_rounds_for_audit "$rounds"
+  fi
+  round=1
+  while [ "$round" -le "$rounds" ]; do
+    review_round_resolution "$round"
+    case "$RESOLUTION" in
+      daemon) daemon=$(printf '%s' "$daemon" | jq -c --argjson round "$round" '. + [$round]') ;;
+      pending) die "the $STEP gate of run $CAPTURE_RUN_ID round $round awaits a response; answer it through the guarded response path before readiness" ;;
+      unknown:*) die "${RESOLUTION#unknown:}; the $STEP round $round of run $CAPTURE_RUN_ID cannot be verified" ;;
+      *)
+        [ -e "$LEDGER" ] \
+          || die "run $CAPTURE_RUN_ID $STEP round $round was resolved as '$RESOLUTION' outside the guarded response path; its findings cannot be accounted"
+        required=$(printf '%s' "$required" | jq -c --argjson round "$round" '. + [$round]')
+        ;;
+    esac
+    round=$((round + 1))
+  done
+  [ -e "$LEDGER" ] || return 0
+  audit_ledger_or_die "$required" "$daemon"
   verify_dispositions_against_resolution
+}
+
+audit_ready() {
+  local ci_logs marker
+  command -v "$NM" >/dev/null 2>&1 || die "no-mistakes command is unavailable"
+  command -v jq >/dev/null 2>&1 || die "jq is required"
+  capture_public_history
+  validate_capture_context
+  store_ready_or_die
+  prepare_work_files
+  sync_ledger
+  reconcile_all_rounds_for_audit "$(current_round_number)"
+
+  audit_ledger_or_die null
+  verify_dispositions_against_resolution
+  audit_gate_step document
+  audit_gate_step ci
+  use_step review
 
   [ -n "$CAPTURE_PR" ] || die "axi status has no PR URL; readiness is not public"
   case "$CAPTURE_PR" in https://*) ;; *) die "axi status PR is not a full https URL: $CAPTURE_PR" ;; esac
@@ -1516,10 +1726,11 @@ audit_ready() {
 PROJECT_ROOT=$(git rev-parse --show-toplevel 2>/dev/null) \
   || die "run this command inside the project worktree"
 STATE_DIR=${FM_NM_REVIEW_STATE_DIR:-$PROJECT_ROOT/.no-mistakes}
+STEP=review
 [ ! -L "$STATE_DIR" ] || die "review state directory must not be a symlink: $STATE_DIR"
 [ ! -e "$STATE_DIR" ] || [ -d "$STATE_DIR" ] \
   || die "review state path is not a directory: $STATE_DIR"
-LEDGER="$STATE_DIR/firstmate-review-ledger.json"
+use_step review
 NM_REPOS_DIR=${FM_NM_REPOS_DIR:-${HOME:-}/.no-mistakes/repos}
 NM_STATE_DB=${FM_NM_STATE_DB:-${HOME:-}/.no-mistakes/state.sqlite}
 IPC_BUDGET=${FM_NM_REVIEW_IPC_BUDGET:-60}
