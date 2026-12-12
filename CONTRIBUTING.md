@@ -3,16 +3,11 @@
 Thanks for wanting to contribute.
 One rule up front:
 
-**Human-authored pull requests targeting `main` must be raised through [`no-mistakes`](https://github.com/kunchenguid/no-mistakes).**
-We require this to reduce the maintainer's burden of reviewing and merging contributions.
+**Pull requests targeting `main` may be raised through [`no-mistakes`](https://github.com/kunchenguid/no-mistakes) or opened directly.**
+This fork runs no CI check that requires no-mistakes, so a plain pull request is accepted.
 
 `no-mistakes` puts a local git proxy in front of your real remote.
 Pushing through it runs an AI-driven review/test/lint pipeline in an isolated worktree, forwards the push upstream only after every check passes, and opens a clean PR automatically.
-
-A GitHub Actions check (`Require no-mistakes`) runs on PRs targeting `main` and requires both the deterministic signature and a parseable structured attestation from no-mistakes v1.46.0 or newer.
-The attestation must bind to the current PR head commit and report the review, test, and document steps as completed, so a stale attestation, a missing `head_sha`, or a skipped required step fails.
-It evaluates every PR opening and body edit independently, reruns after head synchronization or reopening, and prevents a later edit from replacing an earlier pending compliance check.
-GitHub Actions and Dependabot are exempt so their automation keeps working, but other contributor PRs that do not satisfy the attestation contract will not be reviewed or merged.
 
 ## Workflow
 
@@ -32,7 +27,7 @@ GitHub Actions and Dependabot are exempt so their automation keeps working, but 
 
 ### The `full-ci` label
 
-CI on a pull request from an author without write access runs only the quick checks at first: `Test coverage guard`, `Repo invariants`, and the no-mistakes body check.
+CI on a pull request from an author without write access runs only the quick checks at first: `Test coverage guard` and `Repo invariants`.
 Lint and the behavior suites wait for a maintainer, or the maintainer's fleet, to add the `full-ci` label when the pull request is picked up for review.
 Until then the `Full suite` check fails with a message naming the label; that is expected and needs no action from you.
 Adding the label runs the full suite, and every later push to that pull request runs it again.
@@ -55,8 +50,7 @@ Add required status checks with `strict_required_status_checks_policy: false`; a
 Bind the checks to the GitHub Actions app already producing them, rather than accepting the same context from any integration.
 No new app installation or manual runner setup is needed for that setting.
 
-Require the actual job contexts: `Full suite`, `Lint 1`, `Lint 2`, `Lint 3`, `Lint 4`, `Test coverage guard`, `Repo invariants`, `Containment qualification and executor behavior (ubuntu-24.04)`, `Containment qualification and executor behavior (macos-latest)`, `Behavior portable parallel 1`, `Behavior portable parallel 2`, `Behavior portable serial 1` through `Behavior portable serial 19`, `Behavior tests (Herdr 1)`, `Behavior tests (Herdr 2)`, `Behavior tests (herdr-core)`, `Behavior timing aggregate`, and `PR must be raised via no-mistakes`.
-The last name is the compliance job context, not its workflow title; its existing automation exceptions remain unchanged.
+Require the actual job contexts: `Full suite`, `Lint 1`, `Lint 2`, `Lint 3`, `Lint 4`, `Test coverage guard`, `Repo invariants`, `Containment qualification and executor behavior (ubuntu-24.04)`, `Containment qualification and executor behavior (macos-latest)`, `Behavior portable parallel 1`, `Behavior portable parallel 2`, `Behavior portable serial 1` through `Behavior portable serial 13`, `Behavior tests (Herdr 1)`, and `Behavior timing aggregate`.
 The timing aggregate is not a substitute for individual jobs because it can succeed while collecting evidence from a failed run.
 The individual lanes skip on an outside pull request until it has the `full-ci` label, and a skipped job satisfies a required check, so `Full suite` must be required too: it fails until the label is on and whenever a lane failed or was cancelled.
 
@@ -86,6 +80,7 @@ Coordinate any workflow rollback with its required-check names so a retired chec
   CI pull requests lint changed canonical files with full source-aware analysis (upgrading to the full set when lint tooling changes); main pushes keep the full canonical gate across four partitions.
   The no-mistakes pre-push gate uses its context-selected default.
   `docs/fm-test-portable-shards.md` owns partition verification and performance evidence.
+  This fork's test suite covers only the `claude` harness and the Herdr and tmux backends; suites for other harnesses, other backends, remote homes, Relay, and Windows were removed.
   Its header and `--help` output own the exact local lint modes, file-set selection, and analysis flags.
   A malformed `.github/workflows/*.yml`, including a self-broken `ci.yml`, fails that local lint path before merge because a broken workflow cannot report its own breakage.
   It pins one exact shellcheck version and one exact actionlint version and refuses to run under any other.

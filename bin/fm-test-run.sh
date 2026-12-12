@@ -214,7 +214,7 @@ CONTAINMENT_MODE=${FM_TEST_CONTAINMENT:-developer-non-enforcing}
 
 # How many separate-runner shards the portable serial remainder splits into.
 # One owner: CI lane names carry this count and are refused when they disagree.
-PORTABLE_SERIAL_SHARDS=19
+PORTABLE_SERIAL_SHARDS=13
 
 # How many duration-balanced shards the proven-isolated set splits into.
 PORTABLE_PARALLEL_SHARDS=2
@@ -223,7 +223,7 @@ PORTABLE_PARALLEL_SHARDS=2
 # Same contract as the serial shards: each shard is strictly serial in itself,
 # separate runners keep every real-Herdr script on its own machine with its own
 # default session and cleanup, and a lane whose "ofN" disagrees is refused.
-REAL_HERDR_SHARDS=2
+REAL_HERDR_SHARDS=1
 
 # Conservative balance hint for a script with no measurement, rounded above
 # the current CI mean. It only orders and packs: the coverage guard still
@@ -573,7 +573,6 @@ list_proven_isolated() {
   cat <<'EOF'
 tests/fm-arm-pretool-check.test.sh
 tests/fm-backend-herdr.test.sh
-tests/fm-backend-t3code.test.sh
 tests/fm-brief.test.sh
 tests/fm-captain-hold-lifecycle.test.sh
 tests/fm-cd-pretool-check.test.sh
@@ -581,11 +580,9 @@ tests/fm-composer-ghost.test.sh
 tests/fm-composer-lib.test.sh
 tests/fm-crew-state.test.sh
 tests/fm-ensure-agents-md.test.sh
-tests/fm-grok-harness.test.sh
 tests/fm-herdr-lab.test.sh
 tests/fm-lint.test.sh
 tests/fm-park.test.sh
-tests/fm-pi-primary-types.test.sh
 tests/fm-pr-merge.test.sh
 tests/fm-review-diff.test.sh
 tests/fm-send-popup-settle.test.sh
@@ -593,11 +590,9 @@ tests/fm-send-settle.test.sh
 tests/fm-send-strict.test.sh
 tests/fm-spawn-batch.test.sh
 tests/fm-supervision-instructions.test.sh
-tests/fm-t3-mcp.test.sh
 tests/fm-test-run.test.sh
 tests/fm-tmux-submit-busy.test.sh
 tests/fm-transition-lib.test.sh
-tests/fm-x-mode.test.sh
 EOF
 }
 

@@ -347,7 +347,7 @@ jobs:
       # Every shard reports so one failure never hides another shard's result.
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     steps:
       # Anchor T0 before checkout so the deadline budget (single owner:
       # bin/fm-ci-deadlines.sh, expanded right after checkout) covers checkout
@@ -441,7 +441,7 @@ jobs:
       # Every shard reports so one failure never hides another shard's result.
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1]
     steps:
       # Anchor T0 before checkout so the deadline budget (single owner:
       # bin/fm-ci-deadlines.sh, expanded right after checkout) covers checkout
@@ -582,107 +582,6 @@ jobs:
             ${{ runner.temp }}/fm-herdr/default-server.log
           if-no-files-found: warn
 
-  # Required real-herdr-core (`hc`) lane: pinned install, serial hc family,
-  # hard-fail on "skip: hc not found". Mirrors tests-herdr's posture: the
-  # lab (bin/fm-hc-lab.sh) gives each session a private core, a fleet-state
-  # tripwire, and a serve/hold daemon sweep at teardown.
-  tests-hc:
-    name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior tests (herdr-core)
-    runs-on: ubuntu-24.04
-    if: ${{ !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') && (github.event_name == 'push' || contains(github.event.pull_request.labels.*.name, 'full-ci')) }}
-    needs: test-containment-qualification
-    # Normal tier (see the timeout policy above).
-    timeout-minutes: 30
-    env:
-      # Must equal timeout-minutes * 60; bin/fm-test-run.sh --lane-ceiling-secs owns it.
-      FM_CI_JOB_CEILING_SECS: 1800
-    steps:
-      # Anchor T0 before checkout so the deadline budget (single owner:
-      # bin/fm-ci-deadlines.sh, expanded right after checkout) covers checkout
-      # and tool setup, not only the test run itself.
-      - name: Anchor test-deadline T0
-        run: echo "FM_TEST_JOB_T0_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - name: Expand test-deadline budget
-        run: bin/fm-ci-deadlines.sh >> "$GITHUB_ENV"
-      - name: Require tools for real herdr-core
-        run: |
-          set -eu
-          command -v jq >/dev/null || { echo "::error::jq is required"; exit 1; }
-          command -v curl >/dev/null || { echo "::error::curl is required"; exit 1; }
-          command -v tar >/dev/null || { echo "::error::tar is required"; exit 1; }
-          command -v sha256sum >/dev/null || { echo "::error::sha256sum is required"; exit 1; }
-          jq --version
-      - name: Install pinned herdr-core
-        run: |
-          set -eu
-          bin/fm-install-hc.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Install pinned Treehouse
-        run: |
-          set -eu
-          bin/fm-install-treehouse.sh "$RUNNER_TEMP/bin"
-          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
-      - name: Assert herdr-core pin and Treehouse presence
-        run: |
-          set -eu
-          command -v herdr-core >/dev/null || { echo "::error::herdr-core not on PATH after install"; exit 1; }
-          command -v treehouse >/dev/null || { echo "::error::treehouse not on PATH after install"; exit 1; }
-          herdr-core --version
-          treehouse --version
-          version=$(herdr-core --version | awk '{print $2; exit}')
-          [ "$version" = "0.1.14" ] || {
-            echo "::error::expected exact herdr-core pin 0.1.14, got ${version:-<empty>}"
-            exit 1
-          }
-      - name: Snapshot pre-suite hc lab sessions
-        run: |
-          set -eu
-          mkdir -p "$RUNNER_TEMP/fm-hc"
-          bin/fm-hc-ci-cleanup.sh snapshot "$RUNNER_TEMP/fm-hc/sessions-before.txt"
-      - name: Run hc family (serial, required)
-        id: run-real-hc-family
-        env:
-          # Like real Herdr, the hc lab runs job-owned daemons reached over
-          # runner-owned sockets that a leased identity could not share, so
-          # this integration lane runs developer-non-enforcing explicitly.
-          FM_TEST_CONTAINMENT: developer-non-enforcing
-        run: |
-          set -eu
-          mkdir -p "$RUNNER_TEMP/fm-test"
-          # Pin the same resolved binary for the adapter, lab, and cleanup.
-          export FM_HC_BIN
-          FM_HC_BIN=$(command -v herdr-core)
-          # Serial only. Fail if any script reports hc not found. Live
-          # harness credential tests stay outside this family (opt-in env only).
-          bin/fm-test-run.sh --family hc \
-            --fail-on-gate-skip 'hc not found' \
-            --enforce-duration-budgets \
-            --json "$RUNNER_TEMP/fm-test/fm-test-timing-hc.json"
-      - name: Cleanup job-owned hc lab sessions
-        id: cleanup-hc-lab-sessions
-        if: always()
-        run: |
-          set -eu
-          export FM_HC_BIN
-          FM_HC_BIN=$(command -v herdr-core)
-          bin/fm-hc-ci-cleanup.sh teardown "$RUNNER_TEMP/fm-hc/sessions-before.txt" || {
-            echo "::warning::lab session cleanup reported a problem; see logs"
-            exit 1
-          }
-      - name: Upload hc timing and diagnostics
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: fm-test-timing-hc-attempt-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/fm-test/
-            ${{ runner.temp }}/fm-hc/sessions-before.txt
-          if-no-files-found: warn
-
-  # Aggregate per-lane timing into one summary artifact for critical-path review.
   tests-timing-aggregate:
     name: ${{ (github.event.action == 'labeled' && github.event.label.name != 'full-ci') && 'Not run for label - ' || '' }}Behavior timing aggregate
     runs-on: ubuntu-24.04
@@ -695,7 +594,6 @@ jobs:
       - tests-portable-parallel-2
       - tests-portable-serial
       - tests-herdr
-      - tests-hc
     # Aggregate only a complete set of successful lane artifacts. The
     # aggregator still rejects incomplete evidence when invoked; running it
     # after a prerequisite was skipped cannot produce useful lane evidence and
@@ -785,7 +683,6 @@ jobs:
       - tests-portable-parallel-2
       - tests-portable-serial
       - tests-herdr
-      - tests-hc
       - tests-timing-aggregate
       - invariants
     if: ${{ always() && !(github.event_name == 'push' && vars.FM_CI_SKIP_PUSH == '1') && !(github.event.action == 'labeled' && github.event.label.name != 'full-ci') }}

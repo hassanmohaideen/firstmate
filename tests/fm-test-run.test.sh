@@ -570,7 +570,7 @@ test_real_herdr_shards_partition_the_family() {
   local lanes count family shard shard_lane listed union dups out
   lanes=$("$RUNNER" --list-lanes)
   count=$(printf '%s\n' "$lanes" | grep -c '^real-herdr-gated-[0-9]*of[0-9]*$')
-  [ "$count" -ge 2 ] || fail "expected at least two real-Herdr shard lanes, got $count"
+  [ "$count" -ge 1 ] || fail "expected at least one real-Herdr shard lane, got $count"
   printf '%s\n' "$lanes" | grep -q "^real-herdr-gated-1of${count}\$" \
     || fail "real-Herdr shard lane names must carry the shard count ${count}: $lanes"
 
@@ -663,7 +663,7 @@ SH
   chmod +x "$repo/tests/fm-backend-herdr-presentation-e2e.test.sh"
   printf 'private\n' > "$shared/runner-private-file"
   HOME="$shared" FM_TEST_ENV_EVIDENCE="$evidence/home" \
-    "$runner" --lane real-herdr-gated-1of2 --json "$tmp/artifact.json" \
+    "$runner" --lane real-herdr-gated-1of1 --json "$tmp/artifact.json" \
     >"$tmp/out" 2>"$tmp/err" \
     || { cat "$tmp/out" "$tmp/err"; rm -rf "$tmp"; fail "real-Herdr runtime sharing fixture failed"; }
   [ -s "$evidence/home" ] || fail "real-Herdr child did not publish its observed HOME"
@@ -2254,21 +2254,6 @@ assert record["gate_skip"] is True, record
   pass "live guards are recorded as a capability class, not a bare env opt-in"
 }
 
-test_tern_family_selection() {
-  local listed families
-  families=$("$RUNNER" --list-families)
-  printf '%s\n' "$families" | grep -qx tern || fail "--list-families must name the tern family"
-  listed=$("$RUNNER" --list --family tern)
-  assert_contains "$listed" "tests/fm-backend-tern.test.sh" "family tern must select the fake-CLI suite"
-  assert_contains "$listed" "tests/fm-backend-tern-smoke.test.sh" "family tern must select the real-binary smoke test"
-  assert_not_contains "$listed" "tests/tern-test-safety.sh" "the safety helper is a shared library, not a runnable suite"
-  assert_not_contains "$listed" "tests/fm-backend-cmux.test.sh" "family tern must not absorb the cmux suite"
-  # The scripts are real members of the portable lanes, so the coverage guard
-  # (every tests/*.test.sh belongs to exactly one lane) sees them.
-  "$RUNNER" --list-lanes >/dev/null || fail "--list-lanes failed with the tern scripts present"
-  pass "fm-test-run: family tern selects the tern suite and smoke test, and the lane coverage guard accepts them"
-}
-
 test_list_scheduled_proven_isolated_uses_serial_weights() {
   local tmp
   tmp=$(fm_test_tmproot fm-test-run-proven-schedule)
@@ -2556,12 +2541,12 @@ SH
 test_coverage_guard_proves_lane_deadlines() {
   local out tmp rc lane
   out=$("$RUNNER" --check-coverage) || fail "coverage guard failed: $out"
-  for lane in portable-parallel-1 portable-parallel-2 portable-serial-1of19 real-herdr-gated-2of2 hc; do
+  for lane in portable-parallel-1 portable-parallel-2 portable-serial-1of13 real-herdr-gated-1of1 hc; do
     printf '%s\n' "$out" | grep -Eq "^FM_TEST_DEADLINE lane=$lane ceiling_secs=[0-9]+ need_secs=[0-9]+ margin_secs=[0-9]+\$" \
       || fail "coverage guard did not prove the $lane deadline: $out"
   done
-  [ "$("$RUNNER" --lane-ceiling-secs portable-serial-3of19)" = 2700 ] || fail "serial lanes must use the heavy tier"
-  [ "$("$RUNNER" --lane-ceiling-secs real-herdr-gated-1of2)" = 1800 ] || fail "Herdr lanes must use the normal tier"
+  [ "$("$RUNNER" --lane-ceiling-secs portable-serial-3of13)" = 2700 ] || fail "serial lanes must use the heavy tier"
+  [ "$("$RUNNER" --lane-ceiling-secs real-herdr-gated-1of1)" = 1800 ] || fail "Herdr lanes must use the normal tier"
   [ "$("$RUNNER" --lane-ceiling-secs hc)" = 1800 ] || fail "the herdr-core lane must use the normal tier"
   if "$RUNNER" --lane-ceiling-secs not-a-lane >/dev/null 2>&1; then
     fail "an unknown lane must have no ceiling tier"
@@ -2576,6 +2561,10 @@ test_coverage_guard_proves_lane_deadlines() {
   # budget is reserved, even alone in its shard.
   awk -F '\t' 'BEGIN { OFS = "\t" } $1 == "tests/fm-watch-arm.test.sh" { $2 = 2400000 } { print }' \
     "$ROOT/tests/fm-test-ci-timings.tsv" > "$tmp/repo/tests/fm-test-ci-timings.tsv"
+  # One extra serial shard absorbs the inflated suite's displaced work so the
+  # packing target still holds and the refusal under test is the deadline.
+  awk '/^PORTABLE_SERIAL_SHARDS=[0-9]+$/ { split($0, kv, "="); print kv[1] "=" kv[2] + 1; next } { print }' \
+    "$RUNNER" > "$tmp/repo/bin/fm-test-run.sh"
   chmod +x "$tmp/repo/bin/fm-test-run.sh"
   set +e
   "$tmp/repo/bin/fm-test-run.sh" --check-coverage >"$tmp/out" 2>"$tmp/err"
@@ -2971,7 +2960,7 @@ puts JSON.generate(
     || fail "tests-herdr shard run is not bounded by the executor's per-attempt deadline"
   job_timeout=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["job_timeout"])' <<<"$json")
   ceiling_env=$(python3 -c 'import json,sys; print(json.load(sys.stdin)["ceiling_env"])' <<<"$json")
-  lane_ceiling=$("$RUNNER" --lane-ceiling-secs real-herdr-gated-1of2)
+  lane_ceiling=$("$RUNNER" --lane-ceiling-secs real-herdr-gated-1of1)
   [ "$((job_timeout * 60))" = "$lane_ceiling" ] \
     || fail "tests-herdr job timeout ${job_timeout}m disagrees with the runner's ${lane_ceiling}s Herdr tier"
   [ "$ceiling_env" = "$lane_ceiling" ] \
@@ -3314,7 +3303,6 @@ ALL_TESTS=(
   test_changed_remote_inheritance_selects_generation_contract
   test_changed_bin_reference_selects_per_script_not_per_family
   test_live_guards_expect_a_capability_skip_class
-  test_tern_family_selection
   test_list_scheduled_proven_isolated_uses_serial_weights
   test_list_scheduled_non_lane_selections_use_serial_weights
   test_portable_parallel_lanes_stay_duration_balanced
