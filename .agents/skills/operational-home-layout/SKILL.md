@@ -109,7 +109,7 @@ data/                personal fleet records; LOCAL, gitignored as a whole
   <id>/status.log <id>/status.<N>.log <id>/children/<child>/...  optional teardown archives; see docs/architecture.md "Task status archives"
   pipeline-spend.jsonl  optional per-task no-mistakes pipeline spend, written only when config/pipeline-spend is present; bin/fm-pipeline-spend.sh owns the schema
   pr-follows.json    the captain's explicit PR follow requests and each one's last forge observation, kept across restarts and present only after a follow is added; bin/fm-pr-follow.sh owns the format
-projects/            cloned repos; gitignored; read-only except under hard rule 1's concrete captain-approved project operation exception
+projects/            cloned repos; gitignored; read-only except under hard rule 2's concrete captain-approved project operation exception
 state/               runtime records and signals; gitignored
   <id>.status        append-only wake events, not current-state truth; bin/fm-classify-lib.sh owns their syntax
   <id>.turn-ended    touched by turn-end hooks

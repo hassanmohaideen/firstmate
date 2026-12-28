@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Regression tests for fork policies that an upstream merge can silently
-# reverse even where the text merges cleanly: the hands-off main session and
-# the independent address and roleplay axes in AGENTS.md, and the removed
-# stock macOS Bash CI job with its pinned Ubuntu runners.
+# reverse even where the text merges cleanly: the delegation-first, hands-off
+# main session and the independent address and roleplay axes in AGENTS.md, and
+# the removed stock macOS Bash CI job with its pinned Ubuntu runners.
 set -u
 
 # shellcheck source=tests/lib.sh
@@ -16,7 +16,9 @@ CI="$ROOT/.github/workflows/ci.yml"
 # loudly when an upstream sync silently restores the wording the fork removed.
 
 test_agents_md_keeps_the_hands_off_main_session() {
-  assert_grep "The main session does no hands-on work and stays responsive to the captain at all times" "$AGENTS" \
+  assert_grep "1. **Every piece of work goes to a crewmate, unprompted, in the turn it arrives.**" "$AGENTS" \
+    "AGENTS.md no longer makes delegation to a crewmate hard rule 1"
+  assert_grep "The main session stays free and responsive to the captain at all times" "$AGENTS" \
     "AGENTS.md lost the hands-off main-session rule"
   assert_grep "Delegate changes to shared tracked material to a crewmate like any other project work" "$AGENTS" \
     "AGENTS.md no longer delegates shared tracked changes"
