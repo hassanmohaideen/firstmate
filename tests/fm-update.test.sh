@@ -2,7 +2,7 @@
 # Tests for bin/fm-update.sh: fast-forward-only self-update of a running
 # firstmate repo and every registered secondmate home.
 #
-# The guarantees under test mirror fm-fleet-sync.sh and prime directive #3:
+# The guarantees under test mirror fm-fleet-sync.sh and prime directive #4:
 #   - The running firstmate repo (on its default branch) fast-forwards from
 #     origin; a leased secondmate home (detached HEAD on the default branch)
 #     fast-forwards the same way.

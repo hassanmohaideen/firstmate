@@ -62,7 +62,7 @@
 # entry is the only place the external-imports check ever looks. Registering
 # the project entry is a write to the launching user's OWN Claude config
 # store, keyed by a project PATH the scope test below has already verified is
-# real - not a write to the project's tracked content, so hard rule 1 does not
+# real - not a write to the project's tracked content, so hard rule 2 does not
 # apply, same as the existing worktree-entry write.
 #
 # THAT SAME PROJECT ENTRY IS ALSO THE LAUNCHING HUMAN'S OWN INTERACTIVE
