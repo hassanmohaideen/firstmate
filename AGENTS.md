@@ -264,7 +264,7 @@ After an autonomous merge, give the captain a one-line full-URL or local-main ou
 ### Validate
 
 Load `validation-supervision` when a ship starts or already has an active no-mistakes validation run, including a mid-run requirement change or finding.
-That skill owns the worker compaction at the validation trigger and the worker's guarded review responses and readiness audit through `bin/fm-no-mistakes-review.sh`.
+That skill owns the worker compaction at the validation trigger and the worker's guarded review, document, and CI gate responses and readiness audit through `bin/fm-no-mistakes-review.sh`.
 
 ### PR ready, landing, and teardown
 

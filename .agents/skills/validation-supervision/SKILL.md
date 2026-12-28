@@ -10,7 +10,7 @@ metadata:
 
 For a no-mistakes ship, trigger validation on the same worker after its implementation commit, using the harness invocation owned by `harness-adapters`.
 Immediately before that trigger, and before sending the decision that resumes a worker after a fix round, run `bin/fm-control.sh <id> compact` so the worker sheds stale context at a committed seam; its no-op results need no action.
-The task worker that starts a no-mistakes run drives the pipeline and owns every `no-mistakes axi run` call and every review response, which it sends through `bin/fm-no-mistakes-review.sh respond` (the finding-disposition ledger owner) rather than a raw `no-mistakes axi respond`, through the next gate or outcome.
+The task worker that starts a no-mistakes run drives the pipeline and owns every `no-mistakes axi run` call and every review, document, or CI gate response, which it sends through `bin/fm-no-mistakes-review.sh respond` (the finding-disposition ledger owner) rather than a raw `no-mistakes axi respond`, through the next gate or outcome.
 Firstmate never responds to a crew-owned run itself.
 `bin/fm-dod-lib.sh` owns the worker-side `--intent` contract.
 Once validation starts, prefer routing new requirements to follow-up work rather than expanding the current task, unless a new requirement completely invalidates the work being validated; however, the smallest downstream changes needed to keep already accepted product or engineering behavior correct, add behavioral tests where an executable contract exists, or keep documentation accurate remain within the current task even when they touch files not named at intake, and corrections required to satisfy already accepted intent are not new requirements.

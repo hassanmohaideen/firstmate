@@ -458,8 +458,9 @@ EOF
 }
 
 # The fork's no-mistakes review guard (bin/fm-no-mistakes-review.sh) owns every
-# worker review response and the ready audit; printed shell-quoted from this
-# library's own directory so a brief names the exact code root's guard.
+# worker review, document, and CI gate response and the ready audit; printed
+# shell-quoted from this library's own directory so a brief names the exact code
+# root's guard.
 fm_nm_review_driver() {
   printf '%q' "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/fm-no-mistakes-review.sh"
 }
@@ -506,9 +507,9 @@ When the captain's intent refers to a report, decision, or PR ("do items 1, 2, 3
 This replaces the no-mistakes skill's advice to enrich \`--intent\` with decisions and tradeoffs; that advice does not apply to Firstmate-dispatched work.
 Do not hand-edit, commit, or fix findings yourself while a run is active - the pipeline applies every fix.
 
-Every review response must go through \`$nm_review_driver respond\`; never invoke \`no-mistakes axi respond\` directly.
+Every review, document, or CI gate response must go through \`$nm_review_driver respond\`; never invoke \`no-mistakes axi respond\` directly.
 Read \`$nm_review_driver --help\` for the exact response choices and finding-list format.
-The guard refuses partial or unrepresentable choices before no-mistakes acts and durably accounts for every review finding.
+The guard refuses partial or unrepresentable choices before no-mistakes acts and durably accounts for every gate finding.
 
 $drive_block
 A killed or timed-out call is never evidence the daemon died: the daemon accepts your response immediately and runs the round in the background, so the call was only ever waiting for a read while the run kept working.
